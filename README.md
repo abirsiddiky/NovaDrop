@@ -2,6 +2,8 @@
 
 <p align="center"><strong>Fast. Free. Open source.</strong> — A multi-segment desktop download manager built with Go and Flutter.</p>
 
+<p align="center"><a href="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml/badge.svg"></a></p>
+
 **NovaDrop** is a free, open-source, multi-segment desktop download manager built from scratch with a pure-Go background daemon (`novadropd`) and a Material 3 Flutter Windows desktop interface (`novadrop_ui`).
 
 ## Highlights
