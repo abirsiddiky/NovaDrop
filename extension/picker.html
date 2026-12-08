@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NovaDrop Link Picker</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      background: #FAFAFB;
+      color: #14171F;
+    }
+    .shell {
+      max-width: 860px;
+      margin: 0 auto;
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      border-radius: 10px;
+      padding: 18px 20px;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    h1 { font-size: 16px; margin: 0; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    input[type="text"] {
+      flex: 1;
+      padding: 7px 10px;
+      border: 1px solid #D1D5DB;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    button {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid #D1D5DB;
+      background: #FFFFFF;
+      color: #14171F;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #1D5FD6;
+      border-color: #1D5FD6;
+      color: #FFFFFF;
+    }
+    .list {
+      max-height: 480px;
+      overflow-y: auto;
+      border: 1px solid #E5E7EB;
+      border-radius: 6px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-bottom: 1px solid #F1F2F4;
+    }
+    .row:last-child { border-bottom: none; }
+    .meta { min-width: 0; flex: 1; }
+    .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .url { font-size: 11px; color: #6B7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 12px;
+    }
+    .status { font-size: 12px; color: #4B5262; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="top">
+      <h1>Download Links with NovaDrop</h1>
+      <span id="countLabel" class="status">0 links</span>
+    </div>
+
+    <div class="controls">
+      <input id="filterInput" type="text" placeholder="Filter by file name, extension, or URL...">
+      <button id="selectAllBtn" type="button">Select all</button>
+      <button id="clearAllBtn" type="button">Clear</button>
+    </div>
+
+    <div id="list" class="list"></div>
+
+    <div class="footer">
+      <span id="resultMsg" class="status"></span>
+      <div style="display:flex;gap:8px;">
+        <button id="queueBtn" type="button">Add to queue</button>
+        <button id="startBtn" type="button" class="primary">Download selected</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="picker.js"></script>
+</body>
+</html>

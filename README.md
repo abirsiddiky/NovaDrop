@@ -1,0 +1,68 @@
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-horizontal-dark.svg"><img alt="NovaDrop" src="docs/images/logo-horizontal-light.svg" width="360"></picture></p>
+
+<p align="center"><strong>Fast. Free. Open source.</strong> — A multi-segment desktop download manager built with Go and Flutter.</p>
+
+**NovaDrop** is a free, open-source, multi-segment desktop download manager built from scratch with a pure-Go background daemon (`novadropd`) and a Material 3 Flutter Windows desktop interface (`novadrop_ui`).
+
+## Highlights
+
+- **High-speed segmented HTTP/HTTPS engine:** Splits range-capable downloads into parallel connections with dynamic work stealing, Windows NTFS sparse preallocation (no zero-fill stalls on multi-GB files), decoupled pooled disk writing, free-space and FAT32 4 GB prechecks, instant non-blocking pause/cancel, crash-safe resume (`.part` + `.novadrop` metadata), fast Windows session-end shutdown, and per-host concurrency backoff on HTTP 429/503.
+- **Classic desktop workflow:** Resizable category/queue sidebar, virtualized download table, automatic detached per-download progress windows with multi-segment visualization, system tray controls, and keyboard shortcuts.
+- **Browser capture with automatic give-back:** Plain-JavaScript Manifest V3 extension for Chrome, Edge, Brave, and Firefox communicating over Native Messaging (`nmhost`) with in-browser video quality selection and automatic extension detection. If NovaDrop is closed or unreachable, downloads are cleanly returned to the browser.
+- **Scheduled queues & overnight downloads:** Multiple queues with start/stop windows, weekday masks, concurrency caps, and optional post-queue actions (exit, sleep, hibernate, shutdown with a 60-second cancellable warning).
+- **Video & BitTorrent support:** Analyzes and downloads web videos via external `yt-dlp` and `ffmpeg` binaries stored in `tools/`, and handles `.torrent` files and `magnet:` links natively in pure Go (no CGO).
+- **CLI & AI assistant integration:** Full command-line tool (`novadrop`, including legacy `/` switches) and a local MCP server (`novadrop-mcp`) for Claude Desktop, Cursor, and VS Code.
+- **Multilingual & RTL-ready:** Ships with **English** (default), **Bangla** (with bundled Noto Sans Bengali), **Arabic (RTL)**, **Hindi**, and **Urdu (RTL)** in both the app and the Windows installer.
+
+## Screenshots
+
+<!-- Replace these placeholders with captured screenshots from a fresh release build -->
+| Main Window | Multi-Segment Progress |
+| :---: | :---: |
+| ![Main window placeholder](docs/photo/main.png) | ![Progress dialog placeholder](docs/photo/progress.png) |
+
+| Browser Capture Dialog | Arabic RTL Layout |
+| :---: | :---: |
+| ![Capture dialog placeholder](docs/photo/capture.png) | ![Bangla RTL placeholder](docs/photo/bangla.png) |
+
+## Quick Start
+
+### End Users (Windows)
+
+1. Download `novadrop-<version>-setup.exe` (or `novadrop-<version>-portable.zip`) from the Releases page.
+2. Run the installer, choose your setup language (**English** is selected by default, with **Bangla**, **Arabic**, **Hindi**, and **Urdu** available), and optionally enable browser integration, startup in tray, and `magnet:`/`.torrent` associations.
+3. Launch **NovaDrop** and pick your interface language on first start.
+
+### Building from Source
+
+Prerequisites: **Go 1.23+**, **Flutter (stable)** with Windows desktop toolchain, **Node.js 20+** (for extension tests), and optionally **Inno Setup 6** (for the `.exe` installer).
+
+```powershell
+# Run Go backend tests (pure Go, no CGO)
+$env:CGO_ENABLED = '0'
+go test ./...
+
+# Validate translations and run Flutter tests
+dart run tools/i18n-check.dart
+cd app
+flutter pub get
+flutter gen-l10n
+flutter test
+cd ..
+
+# Build full release (binaries, Flutter release, portable zip, and installer)
+.\tools\build-release.ps1
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) — Process model, local API contract, and storage layout
+- [Command Line](docs/command-line.md) — Subcommands, flags, exit codes, and legacy `/` switches
+- [Browser Integration](docs/browser-integration.md) — MV3 extension setup, native messaging, and give-back
+- [Languages & RTL](docs/languages.md) — Bundled locales, Bangla font, and translator checks
+- [AI Assistants (MCP)](docs/ai-assistants.md) — Configuring `novadrop-mcp` in Claude Desktop, Cursor, and VS Code
+- [Contributing](CONTRIBUTING.md) | [Security Policy](SECURITY.md)
+
+## License
+
+NovaDrop is released under the [MIT License](LICENSE). Bundled **Noto Sans Bengali** fonts are licensed under the SIL Open Font License 1.1 (`app/assets/fonts/OFL.txt`).

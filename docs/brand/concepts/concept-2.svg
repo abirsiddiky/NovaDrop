@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">NovaDrop Concept 2 — Prism Funnel</title>
+  <defs>
+    <linearGradient id="bg-c2" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D5FD6"/>
+      <stop offset="100%" stop-color="#133E94"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="225" fill="url(#bg-c2)"/>
+  <!-- Left converging stream wing -->
+  <path fill="#FFFFFF" d="M220 220 H348 L472 560 H344 Z"/>
+  <!-- Right converging stream wing -->
+  <path fill="#FFFFFF" d="M804 220 H676 L552 560 H680 Z"/>
+  <!-- Center fast lane -->
+  <rect x="456" y="180" width="112" height="340" rx="56" fill="#FFFFFF"/>
+  <!-- Nova spark focal point at convergence -->
+  <path fill="#F59E0B" d="M512 588 C530 684 568 722 664 740 C568 758 530 796 512 892 C494 796 456 758 360 740 C456 722 494 684 512 588 Z"/>
+</svg>

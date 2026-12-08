@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Go vet and tests (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go vet ./...
+          go build ./...
+          go test -count=1 ./...
+
+      - name: Extension unit tests
+        run: node tools/extension-unit.test.mjs
+
+      - name: Validate ARB translations
+        run: dart run tools/i18n-check.dart
+
+      - name: Flutter dependencies, gen-l10n, analyze, and tests
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          flutter analyze
+          flutter test
+
+      - name: Build Flutter Windows desktop UI (Windows only)
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: flutter build windows --release

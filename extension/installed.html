@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NovaDrop extension installed</title>
+  <style>
+    :root {
+      --bg: #FAFAFB;
+      --card: #FFFFFF;
+      --surface-low: #F3F4F6;
+      --border: #D9DDE5;
+      --text: #14171F;
+      --secondary: #4B5262;
+      --muted: #6B7280;
+      --primary: #1D5FD6;
+      --ok: #16803C;
+      --ok-bg: rgba(22, 128, 60, 0.12);
+      --warn: #B45309;
+      --warn-bg: rgba(217, 119, 6, 0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161A;
+        --card: #22262E;
+        --surface-low: #1B1E24;
+        --border: #323846;
+        --text: #EEF1F6;
+        --secondary: #B4BCC9;
+        --muted: #8892A4;
+        --primary: #5A95F8;
+        --ok: #4ADE80;
+        --ok-bg: rgba(74, 222, 128, 0.14);
+        --warn: #FBBF24;
+        --warn-bg: rgba(251, 191, 36, 0.14);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--secondary);
+    }
+    .status-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-low);
+      margin-bottom: 16px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .status-box.ok {
+      color: var(--ok);
+      background: var(--ok-bg);
+      border-color: var(--ok);
+    }
+    .status-box.offline {
+      color: var(--warn);
+      background: var(--warn-bg);
+      border-color: var(--warn);
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .steps {
+      margin: 0 0 18px;
+      padding: 14px 16px 14px 32px;
+      background: var(--surface-low);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--secondary);
+    }
+    .hidden { display: none; }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+    button {
+      padding: 9px 16px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-low);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    button:hover { opacity: 0.92; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <img src="icons/icon-48.png" width="36" height="36" alt="">
+      <h1>NovaDrop extension installed</h1>
+    </div>
+    <p>Checking connection to the NovaDrop desktop app...</p>
+
+    <div id="statusBox" class="status-box">
+      <span class="dot"></span>
+      <span id="statusText">Checking NovaDrop daemon...</span>
+    </div>
+
+    <ol id="offlineHelp" class="steps hidden">
+      <li>Open the <strong>NovaDrop</strong> desktop app so the background daemon starts.</li>
+      <li>If NovaDrop is already running, open <strong>Options &rarr; Browser</strong> and click <strong>Repair</strong> to refresh the native host registration.</li>
+      <li>Click <strong>Check again</strong> below once NovaDrop is running.</li>
+    </ol>
+
+    <p id="connectedHelp" class="hidden">
+      Downloads and video links will now hand off to NovaDrop automatically. Hold <strong>Alt</strong> while clicking any link to let your browser download it normally.
+    </p>
+
+    <div class="actions">
+      <button id="checkBtn" type="button" class="primary">Check again</button>
+    </div>
+  </main>
+  <script type="module" src="installed.js"></script>
+</body>
+</html>

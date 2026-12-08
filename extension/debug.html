@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NovaDrop Extension Diagnostics</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #1d5fd6;
+        --err: #dc2626;
+        --ok: #15803d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f141e;
+          --card: #161d2b;
+          --border: #263144;
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --accent: #5a95f8;
+          --err: #f87171;
+          --ok: #4ade80;
+        }
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        font-size: 14px;
+      }
+      .container { max-width: 900px; margin: 0 auto; }
+      header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+      h1 { margin: 0; font-size: 20px; }
+      .actions { display: flex; gap: 8px; }
+      button {
+        padding: 7px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--text);
+        cursor: pointer;
+        font-size: 13px;
+      }
+      button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      .status-line { color: var(--muted); font-size: 13px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+      th { color: var(--muted); font-weight: 600; }
+      .ok { color: var(--ok); font-weight: 600; }
+      .err { color: var(--err); font-weight: 600; }
+      code { font-family: Consolas, monospace; word-break: break-all; }
+      .empty { color: var(--muted); padding: 12px 0; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <h1>NovaDrop Extension Diagnostics</h1>
+        <div class="actions">
+          <button id="btn-test" class="primary" type="button">Test connection</button>
+          <button id="btn-clear" type="button">Clear log</button>
+        </div>
+      </header>
+      <div class="card">
+        <div id="status-line" class="status-line">Checking NovaDrop native host...</div>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Action</th>
+              <th>Status</th>
+              <th>Message</th>
+              <th>Raw error / detail</th>
+            </tr>
+          </thead>
+          <tbody id="log-body"></tbody>
+        </table>
+        <div id="empty-note" class="empty" hidden>No diagnostic events recorded yet.</div>
+      </div>
+    </div>
+    <script type="module" src="debug.js"></script>
+  </body>
+</html>

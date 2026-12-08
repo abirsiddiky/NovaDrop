@@ -1,0 +1,15 @@
+{
+  "name": "novadrop-brand-tools",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Repeatable NovaDrop brand asset generator (SVG -> PNG, multi-size ICO, 24-bit BMP, contact sheet)",
+  "scripts": {
+    "build": "node build-brand.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "opentype.js": "^1.3.4",
+    "png-to-ico": "^2.1.8"
+  }
+}

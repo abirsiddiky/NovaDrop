@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NovaDrop</title>
+  <style>
+    :root {
+      --bg: #FAFAFB;
+      --surface: #FFFFFF;
+      --border: #E5E7EB;
+      --text: #14171F;
+      --secondary: #4B5262;
+      --muted: #6B7280;
+      --primary: #1D5FD6;
+      --ok: #16803C;
+      --err: #DC2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161A;
+        --surface: #1B1E24;
+        --border: #2B303B;
+        --text: #EEF1F6;
+        --secondary: #B4BCC9;
+        --muted: #8892A4;
+        --primary: #5A95F8;
+        --ok: #4ADE80;
+        --err: #F87171;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 12px;
+      width: 284px;
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--secondary);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--ok); }
+    .dot.err { background: var(--err); }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .actions {
+      display: flex;
+      gap: 8px;
+      padding-top: 10px;
+    }
+    button {
+      flex: 1;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    button:hover { opacity: 0.92; }
+    .muted { font-size: 11px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <img src="icons/icon-32.png" width="20" height="20" alt="">
+      <span>NovaDrop</span>
+    </div>
+    <div class="status">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusText">Checking...</span>
+    </div>
+  </div>
+
+  <label class="row">
+    <span>Capture downloads</span>
+    <input id="enabledToggle" type="checkbox">
+  </label>
+
+  <label class="row">
+    <span>Capture all downloads</span>
+    <input id="captureAllToggle" type="checkbox">
+  </label>
+
+  <div class="actions">
+    <button id="optionsBtn" type="button">Options</button>
+    <button id="syncBtn" type="button" class="primary">Sync</button>
+  </div>
+
+  <div id="hint" class="muted">Hold Alt while clicking a link to bypass NovaDrop.</div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

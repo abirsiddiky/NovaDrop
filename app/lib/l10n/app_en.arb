@@ -1,0 +1,663 @@
+{
+  "@@locale": "en",
+  "appTitle": "NovaDrop",
+  "menuTasks": "Tasks",
+  "menuTasksAccel": "&Tasks",
+  "menuFile": "File",
+  "menuFileAccel": "&File",
+  "menuDownloads": "Downloads",
+  "menuDownloadsAccel": "&Downloads",
+  "menuView": "View",
+  "menuViewAccel": "&View",
+  "menuHelp": "Help",
+  "menuHelpAccel": "&Help",
+  "menuTheme": "Theme",
+  "menuLanguage": "Language",
+
+  "actionAddUrl": "Add URL",
+  "actionVideo": "Video",
+  "actionDownloadVideo": "Download video...",
+  "actionTorrent": "Torrent",
+  "actionAddTorrent": "Add torrent...",
+  "actionResume": "Resume",
+  "actionPause": "Pause",
+  "actionStop": "Stop",
+  "actionStopAll": "Stop All",
+  "actionPauseAll": "Pause all",
+  "actionResumeAll": "Resume all",
+  "actionDelete": "Delete",
+  "actionDeleteCompleted": "Delete Completed",
+  "actionOptions": "Options",
+  "actionScheduler": "Scheduler",
+  "actionStartQueue": "Start Queue",
+  "actionStopQueue": "Stop Queue",
+  "actionOpen": "Open",
+  "actionOpenFolder": "Open folder",
+  "actionRedownload": "Redownload",
+  "actionMoveToQueue": "Move to queue",
+  "actionMoveToQueueNamed": "Move to queue: {queueName}",
+  "@actionMoveToQueueNamed": {
+    "placeholders": {
+      "queueName": {"type": "String"}
+    }
+  },
+  "actionCopyAddress": "Copy address",
+  "actionProperties": "Properties",
+  "actionRefresh": "Refresh",
+  "actionExit": "Exit",
+  "actionAbout": "About NovaDrop",
+  "actionKeyboardShortcuts": "Keyboard shortcuts",
+
+  "categoryAll": "All Downloads",
+  "categoryCompressed": "Compressed",
+  "categoryDocuments": "Documents",
+  "categoryMusic": "Music",
+  "categoryPrograms": "Programs",
+  "categoryVideo": "Video",
+  "categoryGeneral": "General",
+  "filterUnfinished": "Unfinished",
+  "filterFinished": "Finished",
+  "sectionCategories": "Categories",
+  "sectionQueues": "Queues",
+  "queueMainDefault": "Main",
+  "sidebarRowSemantics": "{label}, {count, plural, =0{no downloads} =1{1 download} other{{count} downloads}}",
+  "@sidebarRowSemantics": {
+    "placeholders": {
+      "label": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+
+  "colFileName": "File name",
+  "colSize": "Size",
+  "colStatus": "Status",
+  "colTimeLeft": "Time left",
+  "colTransferRate": "Transfer rate",
+  "colLastTry": "Last try",
+  "colDescription": "Description",
+  "emptyDownloadsView": "No downloads in this view",
+  "statusDownloading": "Downloading",
+  "statusPaused": "Paused",
+  "statusQueued": "Queued",
+  "statusCompleted": "Completed",
+  "statusError": "Error",
+  "statusRunning": "Running",
+  "statusPending": "Pending",
+  "statusDoneShort": "Done",
+  "statusErrorShort": "Error",
+  "statusProgressBadge": "{percent}% {status}",
+  "@statusProgressBadge": {
+    "placeholders": {
+      "percent": {"type": "String"},
+      "status": {"type": "String"}
+    }
+  },
+  "sizeUnknown": "Unknown",
+
+  "statusConnected": "Daemon connected",
+  "statusConnecting": "Connecting to daemon",
+  "statusDisconnected": "Daemon disconnected",
+  "statusRetryHint": "{status} (click to retry)",
+  "@statusRetryHint": {
+    "placeholders": {
+      "status": {"type": "String"}
+    }
+  },
+  "statusActiveTotal": "{activeCount, plural, =1{1 active} other{{activeCount} active}}  |  {totalCount, plural, =0{0 downloads} =1{1 download} other{{totalCount} downloads}}",
+  "@statusActiveTotal": {
+    "placeholders": {
+      "activeCount": {"type": "int"},
+      "totalCount": {"type": "int"}
+    }
+  },
+  "statusSpeedLabel": "Speed: {speed}",
+  "@statusSpeedLabel": {
+    "placeholders": {
+      "speed": {"type": "String"}
+    }
+  },
+  "speedZero": "0 B/s",
+  "btnCancelAction": "Cancel {action}",
+  "@btnCancelAction": {
+    "placeholders": {
+      "action": {"type": "String"}
+    }
+  },
+
+  "snackCopiedUrl": "Copied URL to clipboard",
+  "snackFileNotFound": "File not found on disk: {path}",
+  "@snackFileNotFound": {
+    "placeholders": {
+      "path": {"type": "String"}
+    }
+  },
+  "deleteConfirmTitle": "{count, plural, =1{Delete download} other{Delete {count} downloads}}",
+  "@deleteConfirmTitle": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "deleteConfirmBody": "{count, plural, =1{Remove this entry from the download list?} other{Remove {count} entries from the download list?}}",
+  "@deleteConfirmBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "deleteAlsoFromDisk": "Also delete downloaded files from disk",
+
+  "dialogPropertiesTitle": "Download Properties",
+  "propFileName": "File name",
+  "propUrl": "URL",
+  "propFinalUrl": "Final URL",
+  "propSavedPath": "Saved path",
+  "propCategory": "Category",
+  "propQueue": "Queue",
+  "propStatus": "Status",
+  "propSize": "Size",
+  "propConnections": "Connections",
+  "propCreated": "Created",
+  "propError": "Error",
+
+  "aboutBody": "NovaDrop {version}\n\nA free, open-source multi-segment desktop download manager built with a Go daemon engine and a Flutter Material 3 interface.",
+  "@aboutBody": {
+    "placeholders": {
+      "version": {"type": "String"}
+    }
+  },
+  "dialogShortcutsTitle": "Keyboard shortcuts",
+  "shortcutAddUrl": "Add URL",
+  "shortcutPauseResume": "Pause / Resume selected",
+  "shortcutOpenOrProgress": "Open file / Progress dialog",
+  "shortcutDeleteSelected": "Delete selected downloads",
+  "shortcutSelectAll": "Select all visible downloads",
+  "shortcutRefreshList": "Refresh list from daemon",
+  "shortcutOpenMenuBar": "Open top menu bar",
+
+  "btnStartNow": "Start now",
+  "btnStartDownload": "Start Download",
+  "btnDownloadLater": "Download later",
+  "btnCancel": "Cancel",
+  "btnHide": "Hide",
+  "btnSave": "Save",
+  "btnClose": "Close",
+  "btnBrowse": "Browse",
+  "btnApply": "Apply",
+  "btnResumeExisting": "Resume existing",
+  "btnAddAnyway": "Add anyway",
+  "btnNew": "New",
+  "btnLoad": "Load",
+  "btnLoading": "Loading...",
+  "btnStart": "Start",
+  "btnStarting": "Starting...",
+  "btnAnalyze": "Analyze",
+  "btnAnalyzing": "Analyzing...",
+  "btnInstallTools": "Install tools",
+  "btnInstalling": "Installing...",
+  "btnSelectAll": "Select all",
+  "btnClear": "Clear",
+  "btnStartTorrent": "Start Torrent",
+  "btnContinue": "Continue",
+  "errDaemonNotConnected": "Daemon is not connected",
+
+  "dialogAddUrlTitle": "Add URL",
+  "labelDownloadUrl": "Download URL",
+  "labelAddressUrl": "Address (URL)",
+  "errEnterUrl": "Enter a URL",
+  "errEnterValidHttpUrl": "Enter a valid http:// or https:// URL",
+  "labelFileName": "File name",
+  "labelCategory": "Category",
+  "labelSaveTo": "Save to",
+  "labelSaveToFolder": "Save to folder",
+  "labelDescription": "Description",
+  "labelDescriptionOptional": "Description (optional)",
+  "btnLoginAndHeaders": "Login and custom headers",
+  "labelUsername": "Username",
+  "labelPassword": "Password",
+  "labelReferer": "Referer",
+  "labelCookie": "Cookie",
+  "labelExtraHeaders": "Extra headers (one Key: Value per line)",
+  "dialogSelectDownloadFolder": "Select download folder",
+  "probeInProgress": "Probing remote file...",
+  "probeFailed": "Probe failed: {error}",
+  "@probeFailed": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "probeSize": "Size: {size}",
+  "@probeSize": {
+    "placeholders": {
+      "size": {"type": "String"}
+    }
+  },
+  "probeResumeSupported": "Resume supported: {supported, select, yes{yes} other{no}}",
+  "@probeResumeSupported": {
+    "placeholders": {
+      "supported": {"type": "String"}
+    }
+  },
+  "dialogDuplicateTitle": "Duplicate download",
+  "dialogDuplicateBody": "An unfinished download for \"{fileName}\" already exists. Would you like to resume the existing entry or add a new copy?",
+  "@dialogDuplicateBody": {
+    "placeholders": {
+      "fileName": {"type": "String"}
+    }
+  },
+
+  "dialogCaptureTitle": "Download File Info",
+  "dialogChooseDownloadFolder": "Choose download folder",
+  "labelSavePath": "Save path",
+  "captureDontAskSite": "Don't ask again for {host}",
+  "@captureDontAskSite": {
+    "placeholders": {
+      "host": {"type": "String"}
+    }
+  },
+  "captureDontAskThisSite": "Don't ask again for this site",
+  "captureAlwaysStartImmediately": "Always start immediately",
+
+  "dialogProgressTitle": "Download Progress",
+  "progressDownloadMissing": "This download is no longer in the list.",
+  "metricStatus": "Status",
+  "metricConnections": "Connections",
+  "metricDownloaded": "Downloaded",
+  "metricTransferRate": "Transfer rate",
+  "metricTimeLeft": "Time left",
+  "metricSegments": "Segments",
+  "labelConnectionSegments": "Connection segments",
+  "segmentsSingleStream": "Single stream",
+  "segmentsSliceCount": "{count, plural, =1{1 slice} other{{count} slices}}",
+  "@segmentsSliceCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "segmentsBarSemantics": "Segments bar showing {count} slices, {percent} percent complete",
+  "@segmentsBarSemantics": {
+    "placeholders": {
+      "count": {"type": "int"},
+      "percent": {"type": "String"}
+    }
+  },
+  "labelOpenWhenDone": "Open when done",
+  "labelSpeedLimitKBs": "Speed limit (KB/s):",
+  "semanticsPerDownloadSpeedLimit": "Per-download speed limit in kilobytes per second",
+
+  "dialogSchedulerTitle": "Scheduler",
+  "queueDefaultName": "Queue {number}",
+  "@queueDefaultName": {
+    "placeholders": {
+      "number": {"type": "int"}
+    }
+  },
+  "errStartTimeFormat": "Start time must be HH:MM (24-hour) or empty",
+  "errStopTimeFormat": "Stop time must be HH:MM (24-hour) or empty",
+  "tooltipDeleteQueue": "Delete queue",
+  "labelNoQueues": "No queues available",
+  "labelQueueName": "Queue name",
+  "labelEnabled": "Enabled",
+  "labelStartTime": "Start time (HH:MM)",
+  "labelStopTime": "Stop time (HH:MM)",
+  "labelActiveDays": "Active days",
+  "weekdaySun": "Sun",
+  "weekdayMon": "Mon",
+  "weekdayTue": "Tue",
+  "weekdayWed": "Wed",
+  "weekdayThu": "Thu",
+  "weekdayFri": "Fri",
+  "weekdaySat": "Sat",
+  "labelMaxConcurrent": "Max concurrent downloads:",
+  "labelWhenQueueFinishes": "When queue finishes",
+  "finishActionNone": "Do nothing",
+  "finishActionExitApp": "Exit NovaDrop",
+  "finishActionSleep": "Sleep computer (60s warning)",
+  "finishActionHibernate": "Hibernate computer (60s warning)",
+  "finishActionShutdown": "Shut down computer (60s warning)",
+  "btnStartQueueNow": "Start queue now",
+  "btnStopQueue": "Stop queue",
+
+  "dialogOptionsTitle": "Options",
+  "tabGeneral": "General",
+  "tabConnection": "Connection",
+  "tabFileTypes": "File types",
+  "tabSaveTo": "Save to",
+  "tabAppearance": "Appearance",
+  "dialogSelectFolder": "Select folder",
+  "labelDefaultDownloadsFolder": "Default downloads folder",
+  "optStartWithWindows": "Start NovaDrop with Windows",
+  "optMinimizeToTray": "Minimize to system tray when closing window",
+  "optAskBeforeStart": "Show Download File Info dialog before starting",
+  "optKeepDaemonRunning": "Keep background daemon running when exiting UI",
+  "optDefaultMaxConns": "Default max connections per download:",
+  "optGlobalSpeedLimit": "Global speed limit (KB/s, 0 = unlimited)",
+  "optPerDownloadLimit": "Per-download limit (KB/s, 0 = unlimited)",
+  "labelProxy": "Proxy",
+  "proxyNone": "No proxy (direct)",
+  "proxySystem": "Use system proxy",
+  "proxyCustom": "Custom proxy",
+  "labelProxyAddress": "Proxy address (host:port)",
+  "labelDefaultUserAgent": "Default User-Agent",
+  "sectionBitTorrent": "BitTorrent settings",
+  "optTorrentEnabled": "Enable BitTorrent downloads",
+  "errTorrentsDisabled": "BitTorrent downloads are disabled in Options.",
+  "dialogTorrentAllowTitle": "Allow torrent connections?",
+  "dialogTorrentAllowBody": "Torrents connect directly to other people. Windows may ask you to allow NovaDrop through the firewall. Choose 'Private networks' (home or work). You only see this once.",
+  "optTorrentListenPort": "Listen port (0 = random)",
+  "optTorrentUploadLimit": "Upload limit (KB/s, 0 = unlimited)",
+  "optSeedAfterFinish": "Seed after finish until ratio or time limit",
+  "optStopAtRatio": "Stop at ratio",
+  "optStopAfterMinutes": "Stop after minutes (0 = none)",
+  "optCapturedExtensions": "Captured file extensions (comma separated)",
+  "optMinCaptureSize": "Minimum file size to capture (KB)",
+  "optExcludedHosts": "Excluded hosts (one per line)",
+  "hintDefaultCategoryFolder": "Default ({category} subfolder)",
+  "@hintDefaultCategoryFolder": {
+    "placeholders": {
+      "category": {"type": "String"}
+    }
+  },
+  "themeSystem": "System",
+  "themeFollowSystem": "Follow system",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+
+  "dialogVideoTitle": "Download video",
+  "errValidVideoUrl": "Enter a valid http:// or https:// video page URL",
+  "dialogSelectVideoFolder": "Select video save folder",
+  "videoToolsMissing": "External video tools missing ({tools}).",
+  "@videoToolsMissing": {
+    "placeholders": {
+      "tools": {"type": "String"}
+    }
+  },
+  "labelVideoPageUrl": "Video page URL",
+  "videoUntitled": "Untitled video",
+  "videoFormatsFound": "{count, plural, =1{1 quality option found} other{{count} quality options found}}",
+  "@videoFormatsFound": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "labelFormatQuality": "Format / Quality",
+  "labelSaveFolder": "Save folder",
+
+  "dialogAddTorrentTitle": "Add Torrent",
+  "errValidMagnetOrTorrent": "Enter a valid magnet:? URI or pick a .torrent file",
+  "dialogSelectTorrentFile": "Select .torrent file",
+  "dialogSelectDestFolder": "Select destination folder",
+  "errSelectAtLeastOneFile": "Select at least one file to download",
+  "labelMagnetUri": "Magnet URI",
+  "labelMagnetLink": "Magnet link",
+  "btnTorrentFile": ".torrent...",
+  "torrentSelectedSize": "Selected: {size}",
+  "@torrentSelectedSize": {
+    "placeholders": {
+      "size": {"type": "String"}
+    }
+  },
+  "torrentPeersSummary": "Peers: {peers} (Seeds: {seeds})",
+  "@torrentPeersSummary": {
+    "placeholders": {
+      "peers": {"type": "int"},
+      "seeds": {"type": "int"}
+    }
+  },
+  "torrentDownSpeed": "Down: {speed}",
+  "@torrentDownSpeed": {
+    "placeholders": {
+      "speed": {"type": "String"}
+    }
+  },
+  "torrentUpSpeed": "Up: {speed}",
+  "@torrentUpSpeed": {
+    "placeholders": {
+      "speed": {"type": "String"}
+    }
+  },
+  "torrentRatio": "Ratio: {ratio}",
+  "@torrentRatio": {
+    "placeholders": {
+      "ratio": {"type": "String"}
+    }
+  },
+  "tabFiles": "Files",
+  "tabPeers": "Peers",
+  "tabTrackers": "Trackers",
+  "torrentNoFiles": "No files",
+  "torrentNoPeers": "No active peers connected",
+  "torrentUnknownClient": "Unknown client",
+  "torrentNoTrackers": "No trackers (DHT / PEX only)",
+
+  "trayShowApp": "Show NovaDrop",
+  "traySpeedLimit": "Speed limit",
+  "trayUnlimited": "Unlimited",
+
+  "dialogLanguagePickerTitle": "Choose your language",
+  "dialogLanguagePickerSubtitle": "Select the interface language for NovaDrop. You can change this anytime in Options.",
+  "langMachineNote": "Non-English translations are machine-assisted and welcome native review.",
+
+  "emptyDownloadsTitle": "No downloads yet",
+  "emptyDownloadsSubtitle": "Paste a link or click Add URL to start",
+  "btnPasteFromClipboard": "Paste from clipboard",
+  "snackClipboardNoUrl": "No valid link found in clipboard",
+  "dropZoneTitle": "Drop to download",
+  "dropZoneSubtitle": "Release a .torrent file or link anywhere on the window",
+  "tooltipMinimize": "Minimize",
+  "tooltipMaximize": "Maximize",
+  "tooltipRestore": "Restore",
+  "tooltipClose": "Close",
+  "tooltipCollapseSidebar": "Collapse sidebar",
+  "tooltipExpandSidebar": "Expand sidebar",
+  "statusChipConnected": "Connected",
+  "statusChipConnecting": "Connecting...",
+  "statusChipOffline": "Offline — click to retry",
+  "statusActiveCount": "{count} active",
+  "@statusActiveCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "statusTotalCount": "{count, plural, =1{1 download} other{{count} downloads}}",
+  "@statusTotalCount": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "timeJustNow": "Just now",
+  "timeMinutesAgo": "{count} min ago",
+  "@timeMinutesAgo": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "timeHoursAgo": "{count} hr ago",
+  "@timeHoursAgo": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "timeDaysAgo": "{count}d ago",
+  "@timeDaysAgo": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "menuColumnsHeader": "Visible columns",
+  "sectionStatus": "Status",
+  "optCardStorageTitle": "Storage",
+  "optCardStorageSubtitle": "Choose where new downloads are saved by default.",
+  "optCardBehaviorTitle": "Startup & behavior",
+  "optCardBehaviorSubtitle": "Control how NovaDrop starts, closes, and confirms browser captures.",
+  "optCardSpeedTitle": "Connections & speed",
+  "optCardSpeedSubtitle": "Tune parallel connections and bandwidth caps across downloads.",
+  "optCardNetworkTitle": "Proxy & identity",
+  "optCardNetworkSubtitle": "Configure HTTP proxy routing and default request headers.",
+  "optCardTorrentSubtitle": "Manage peer-to-peer listening port, upload cap, and seeding limits.",
+  "optCardCaptureTitle": "Browser capture rules",
+  "optCardCaptureSubtitle": "Set file extensions, minimum size, and sites to skip automatically.",
+  "optCardSaveToTitle": "Category folders",
+  "optCardSaveToSubtitle": "Override the destination folder for each file type category.",
+  "optCardAppearanceTitle": "Theme & language",
+  "optCardAppearanceSubtitle": "Switch light or dark theme and interface language immediately.",
+
+  "actionBrowserIntegration": "Browser integration...",
+  "tabBrowser": "Browser",
+  "dialogBrowserSetupTitle": "Catch downloads from your browser",
+  "dialogBrowserSetupSubtitle": "Add the NovaDrop extension so downloads and videos open here automatically.",
+  "browserStatusConnected": "Connected",
+  "browserStatusNotAdded": "Not added",
+  "btnAddToBrowser": "Add to {browser}",
+  "@btnAddToBrowser": {
+    "placeholders": {
+      "browser": {"type": "String"}
+    }
+  },
+  "btnSetUpManually": "Set up manually",
+  "btnHideSteps": "Hide steps",
+  "btnOpenExtensionsPage": "Open extensions page",
+  "browserStepTurnOnDevMode": "Turn on Developer mode",
+  "btnCopyExtensionPath": "Copy extension folder path",
+  "btnOpenExtensionFolder": "Open extension folder",
+  "browserStepLoadUnpacked": "Click 'Load unpacked' and pick this folder",
+  "browserStepLoadTemporary": "Click 'Load Temporary Add-on' and pick manifest.json in this folder",
+  "browserWaitingForExtension": "Waiting for the extension...",
+  "browserConnectedTryDownload": "Connected! Try downloading a file.",
+  "btnTestBrowser": "Test",
+  "tooltipTestDownloadDisabled": "Test download link is not configured yet",
+  "btnRemindMeLater": "Remind me later",
+  "btnDontShowAgain": "Don't show again",
+  "btnDone": "Done",
+  "browserHostMissingWarning": "Browser messaging host registration is missing or out of date.",
+  "btnRepairHost": "Repair",
+  "btnRepairingHost": "Repairing...",
+  "browserHostRepaired": "Browser messaging host repaired.",
+  "browserNoneDetected": "No supported browsers were detected automatically.",
+  "snackExtensionPathCopied": "Extension folder path copied to clipboard",
+  "snackExtensionFolderMissing": "Extension folder not found: {path}",
+  "@snackExtensionFolderMissing": {
+    "placeholders": {
+      "path": {"type": "String"}
+    }
+  },
+  "nudgeBrowserNotSetUp": "Browser integration is not set up.",
+  "btnSetUpNow": "Set up now",
+  "tooltipDismissBanner": "Dismiss for 7 days",
+  "optCardBrowserCaptureTitle": "Browser capture",
+  "optCardBrowserCaptureSubtitle": "Automatically catch browser downloads and sync capture rules with the extension.",
+  "optBrowserCaptureEnabled": "Enable browser download capture",
+  "optBrowserRulesLink": "Configure captured extensions, minimum file size, and excluded hosts in File types",
+  "btnOpenFileTypes": "Open File types",
+  "optCardBrowsersTitle": "Detected browsers",
+  "optCardBrowsersSubtitle": "Connect the NovaDrop extension in each browser you use.",
+  "btnOpenSetupGuide": "Setup guide",
+  "tabVideo": "Video",
+  "videoToolsHelperIntro": "Video downloads need two small helper tools (yt-dlp and ffmpeg, about 90 MB in total).",
+  "btnInstallNow": "Install now",
+  "btnRetry": "Retry",
+  "btnChooseFileManually": "Choose file manually...",
+  "videoToolsStateReady": "Ready",
+  "videoToolsStateDownloading": "Downloading {tool}...",
+  "@videoToolsStateDownloading": {
+    "placeholders": {
+      "tool": {"type": "String"}
+    }
+  },
+  "videoToolsStateExtracting": "Extracting {tool}...",
+  "@videoToolsStateExtracting": {
+    "placeholders": {
+      "tool": {"type": "String"}
+    }
+  },
+  "videoToolsStateVerifying": "Verifying {tool}...",
+  "@videoToolsStateVerifying": {
+    "placeholders": {
+      "tool": {"type": "String"}
+    }
+  },
+  "videoToolsProgressLine": "{done} of {total} - {speed}",
+  "@videoToolsProgressLine": {
+    "placeholders": {
+      "done": {"type": "String"},
+      "total": {"type": "String"},
+      "speed": {"type": "String"}
+    }
+  },
+  "videoToolsProgressUnknownTotal": "{done} - {speed}",
+  "@videoToolsProgressUnknownTotal": {
+    "placeholders": {
+      "done": {"type": "String"},
+      "speed": {"type": "String"}
+    }
+  },
+  "videoToolsSelectFileTitle": "Select {tool} executable",
+  "@videoToolsSelectFileTitle": {
+    "placeholders": {
+      "tool": {"type": "String"}
+    }
+  },
+  "videoToolsAnalyzeDisabledHint": "Install yt-dlp and ffmpeg above to analyze and download videos.",
+  "videoToolsPathUpdated": "Updated {tool} path.",
+  "@videoToolsPathUpdated": {
+    "placeholders": {
+      "tool": {"type": "String"}
+    }
+  },
+  "optCardVideoToolsTitle": "Video helper tools",
+  "optCardVideoToolsSubtitle": "Manage yt-dlp and ffmpeg used for video analysis and stream merging.",
+  "btnCheckForUpdate": "Check for update",
+  "btnUpdatingYtDlp": "Updating...",
+  "btnRemoveTools": "Remove tools",
+  "videoToolsRemoveConfirmTitle": "Remove video tools?",
+  "videoToolsRemoveConfirmBody": "Delete yt-dlp and ffmpeg from NovaDrop's tools folder? You can install them again anytime.",
+  "videoToolsNotInstalled": "Not installed",
+  "videoToolsUpdateResult": "yt-dlp: {message}",
+  "@videoToolsUpdateResult": {
+    "placeholders": {
+      "message": {"type": "String"}
+    }
+  },
+  "aboutThirdPartyTitle": "Third-party tools",
+  "aboutThirdPartyBody": "Optional video downloads use yt-dlp (The Unlicense) and FFmpeg (GPL/LGPL, built by the yt-dlp FFmpeg-Builds project), executed strictly as separate programs. See docs/third-party.md for full license and source details.",
+  "captureReadingFileInfo": "Reading file info...",
+  "captureProbeFailedWarning": "Could not read file info",
+  "videoReadingInfo": "Reading video info...",
+  "tabDownloadStatus": "Download status",
+  "tabSpeedLimit": "Speed limit",
+  "tabWhenFinished": "When finished",
+  "statusReceivingData": "Receiving data",
+  "statusConnecting": "Connecting",
+  "metricFileSize": "File size",
+  "metricResumeCapability": "Resume capability",
+  "metricSavingTo": "Saving to",
+  "metricPeers": "Peers",
+  "metricSeeds": "Seeds",
+  "metricStage": "Stage",
+  "valueYes": "Yes",
+  "valueNo": "No",
+  "tooltipHideDownloadKeepsRunning": "Download keeps running",
+  "labelLimitSpeedForDownload": "Limit speed for this download",
+  "radioShowCompletionDialog": "Show completion dialog",
+  "radioCloseThisWindow": "Close this window",
+  "checkOpenFileWhenDone": "Open the file",
+  "checkOpenFolderWhenDone": "Open the folder",
+  "footerShowWindowOnStart": "Show this window when a download starts",
+  "progressCompleteHeading": "Download complete",
+  "metricTimeTaken": "Time taken",
+  "metricAverageSpeed": "Average speed",
+  "progressFailedHeading": "Download failed",
+  "progressDaemonNotRunning": "NovaDrop is not running",
+  "actionShowProgressWindow": "Show progress window",
+  "optShowProgressWindow": "Show a progress window when a download starts",
+  "optShowCompletionDialog": "Show a completion dialog",
+  "optMaxProgressWindows": "Maximum progress windows at once",
+  "videoStageDownloadingVideo": "Downloading video",
+  "videoStageDownloadingAudio": "Downloading audio",
+  "videoStageMerging": "Merging video & audio",
+  "statusPausing": "Pausing...",
+  "statusCancelling": "Cancelling...",
+  "statusCancelled": "Cancelled",
+  "statusDiskSlowWaiting": "Disk is slow, waiting...",
+  "bannerDaemonNotResponding": "NovaDrop daemon is not responding",
+  "btnRestartDaemon": "Restart daemon",
+  "btnOpenDiagnostics": "Open diagnostics"
+}

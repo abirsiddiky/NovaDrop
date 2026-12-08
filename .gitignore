@@ -1,0 +1,8 @@
+# Generated Windows resource objects (rebuilt by go-winres in tools/build-release.ps1)
+*.syso
+
+# Build outputs
+dist/
+app/build/
+tools/brand/node_modules/
+docs/screenshots/

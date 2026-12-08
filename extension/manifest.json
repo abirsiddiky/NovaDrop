@@ -1,0 +1,61 @@
+{
+  "manifest_version": 3,
+  "name": "NovaDrop",
+  "version": "0.4.0",
+  "description": "Capture browser downloads and video streams with NovaDrop.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzYH01is/49RSAo+Ge256dO5/WGzK2ZTVCKRz/De5qqcxENWyyGGDBSUUPqHwHzE9GxV7j83ZveEyz/PoA1sAX7SVBVrMTsirVdN9HaFO9D6D1kSr+2oiTMcaOjqjf2vsMSBkcblfpCKAgN4LRGpfXOG+izPwtI+U4Wc6xegEBH7JNSstOAe7o/BSZlHqaeSyRqpU9osT+sC0ahFfvU72GpRtCBI16Zm0N8BSjgZYCreM0KNOh9bSiM4uIB458wa/WA+sowoMtDjtU9Y9Cn25k423/Pzil3nCCuWYKcTYFgkPBcc8kbXQG3wLPD9i1W1jUzA/KWoYTQS/0O4tWid1KQIDAQAB",
+  "permissions": [
+    "downloads",
+    "nativeMessaging",
+    "cookies",
+    "contextMenus",
+    "storage",
+    "webRequest",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "NovaDrop",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/alt_tracker.js",
+        "content/video.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "novadrop@novadrop.local",
+      "strict_min_version": "115.0"
+    }
+  }
+}

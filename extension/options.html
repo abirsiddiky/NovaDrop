@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>NovaDrop Extension Options</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 13px;
+      background: #FAFAFB;
+      color: #14171F;
+    }
+    .container {
+      max-width: 620px;
+      margin: 0 auto;
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      border-radius: 10px;
+      padding: 20px 24px;
+    }
+    h1 {
+      font-size: 18px;
+      font-weight: 600;
+      margin: 0 0 16px 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .field {
+      margin-bottom: 14px;
+    }
+    label.block {
+      display: block;
+      font-weight: 500;
+      margin-bottom: 6px;
+      color: #374151;
+    }
+    label.check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    input[type="number"], textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border: 1px solid #D1D5DB;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 13px;
+    }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 16px;
+    }
+    button {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid #D1D5DB;
+      background: #FFFFFF;
+      color: #14171F;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #1D5FD6;
+      border-color: #1D5FD6;
+      color: #FFFFFF;
+    }
+    .msg {
+      font-size: 12px;
+      margin-left: auto;
+    }
+    .msg.ok { color: #1F7A3F; }
+    .msg.err { color: #C4342D; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>
+      <img src="icons/icon32.png" width="24" height="24" alt="">
+      <span>NovaDrop Extension Options</span>
+    </h1>
+
+    <form id="optionsForm" novalidate>
+      <div class="field">
+        <label class="check">
+          <input id="enabled" type="checkbox">
+          <span>Enable download capture</span>
+        </label>
+        <label class="check">
+          <input id="captureAll" type="checkbox">
+          <span>Capture all HTTP(S) downloads regardless of file extension</span>
+        </label>
+      </div>
+
+      <div class="field">
+        <label class="block" for="minSizeKB">Minimum file size to capture (KB, 0 = any size)</label>
+        <input id="minSizeKB" type="number" min="0" step="1" required>
+      </div>
+
+      <div class="field">
+        <label class="block" for="extensions">Captured file extensions (comma separated)</label>
+        <textarea id="extensions" rows="3" placeholder="zip, rar, 7z, pdf, mp4, exe"></textarea>
+      </div>
+
+      <div class="field">
+        <label class="block" for="excludedHosts">Excluded hosts (one per line)</label>
+        <textarea id="excludedHosts" rows="4" placeholder="localhost&#10;intranet.example.com"></textarea>
+      </div>
+
+      <div class="field">
+        <label class="block" for="hiddenVideoSites">Hidden video-button sites (one per line)</label>
+        <textarea id="hiddenVideoSites" rows="2" placeholder="example.com"></textarea>
+      </div>
+
+      <div class="actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" id="syncBtn">Sync from NovaDrop</button>
+        <span id="statusMsg" class="msg"></span>
+      </div>
+    </form>
+  </div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

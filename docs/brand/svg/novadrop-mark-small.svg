@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">NovaDrop Small App Mark (16–32 px)</title>
+  <rect x="0" y="0" width="1024" height="1024" rx="225" fill="#1D5FD6"/>
+  <g id="symbol-small">
+    <path fill="#FFFFFF" d="M180 308 C180 269 211 238 250 238 C289 238 320 269 320 308 V504 L442 626 V404 C442 365 473 334 512 334 C551 334 582 365 582 404 V626 L704 504 V308 C704 269 735 238 774 238 C813 238 844 269 844 308 V504 C844 530 834 554 816 572 L512 876 L208 572 C190 554 180 530 180 504 Z"/>
+    <path fill="#F59E0B" d="M512 104 C528 184 556 212 636 228 C556 244 528 272 512 352 C496 272 468 244 388 228 C468 212 496 184 512 104 Z"/>
+  </g>
+</svg>

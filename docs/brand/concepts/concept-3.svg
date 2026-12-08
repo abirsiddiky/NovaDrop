@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">NovaDrop Concept 3 — Segmented N-Drop Monogram</title>
+  <defs>
+    <linearGradient id="bg-c3" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D5FD6"/>
+      <stop offset="100%" stop-color="#133E94"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="225" fill="url(#bg-c3)"/>
+  <!-- Left vertical stem -->
+  <rect x="216" y="216" width="128" height="592" rx="64" fill="#FFFFFF"/>
+  <!-- Segmented diagonal transfer bars -->
+  <polygon points="376,260 472,260 552,412 456,412" fill="#FFFFFF"/>
+  <polygon points="472,444 568,444 648,596 552,596" fill="#FFFFFF"/>
+  <!-- Right pillar terminating in a downward drop point -->
+  <path fill="#FFFFFF" d="M680 396 C680 360 709 332 744 332 C779 332 808 360 808 396 V724 L744 832 L680 724 Z"/>
+  <!-- Nova spark crowning top-right pillar -->
+  <path fill="#F59E0B" d="M744 152 C754 204 776 226 828 236 C776 246 754 268 744 320 C734 268 712 246 660 236 C712 226 734 204 744 152 Z"/>
+</svg>
