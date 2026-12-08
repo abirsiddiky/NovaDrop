@@ -83,6 +83,19 @@ type AddResult struct {
 	Download   store.DownloadRecord `json:"download"`
 }
 
+type cachedProbe struct {
+	res       *engine.ProbeResult
+	expiresAt time.Time
+}
+
+type inflightProbe struct {
+	done chan struct{}
+	res  *engine.ProbeResult
+	err  error
+}
+
+const probeCacheTTL = 2 * time.Minute
+
 type activeDownload struct {
 	dl            *engine.Downloader
 	queueID       string
@@ -152,6 +165,9 @@ type Manager struct {
 	progressDirty    map[string]store.ProgressUpdate
 	watchedProgress  map[string]bool
 	watchedSynced    bool
+	probeCache       map[string]cachedProbe
+	probeInflight    map[string]*inflightProbe
+	pendingProbes    map[string]*engine.ProbeResult
 }
 
 // New initializes a Manager on top of st, normalizes interrupted downloads on
@@ -236,6 +252,9 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 		videoContexts:           make(map[string]storedVideoContext),
 		progressDirty:           make(map[string]store.ProgressUpdate),
 		watchedProgress:         make(map[string]bool),
+		probeCache:              make(map[string]cachedProbe),
+		probeInflight:           make(map[string]*inflightProbe),
+		pendingProbes:           make(map[string]*engine.ProbeResult),
 	}
 
 	m.loadExtensionPresence()
@@ -446,6 +465,75 @@ func (m *Manager) UpdateSettings(next store.Settings) (store.Settings, error) {
 	return m.Settings(), nil
 }
 
+func cloneProbeResult(p *engine.ProbeResult) *engine.ProbeResult {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
+}
+
+// probeCached returns a recently cached probe result for rawURL (within
+// probeCacheTTL) or coalesces with an in-flight probe (such as capture
+// enrichment) so clicking "Start Download" does not repeat a 5-15s HEAD/GET.
+func (m *Manager) probeCached(
+	ctx context.Context,
+	client *http.Client,
+	rawURL string,
+	headers map[string]string,
+) (*engine.ProbeResult, error) {
+	key := strings.TrimSpace(rawURL)
+	if key == "" {
+		return engine.Probe(ctx, client, rawURL, headers)
+	}
+
+	now := m.nowFunc()
+	m.mu.Lock()
+	if entry, ok := m.probeCache[key]; ok && now.Before(entry.expiresAt) && entry.res != nil {
+		res := cloneProbeResult(entry.res)
+		m.mu.Unlock()
+		return res, nil
+	}
+	if call, ok := m.probeInflight[key]; ok {
+		m.mu.Unlock()
+		select {
+		case <-call.done:
+			return cloneProbeResult(call.res), call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &inflightProbe{done: make(chan struct{})}
+	m.probeInflight[key] = call
+	m.mu.Unlock()
+
+	res, err := engine.Probe(ctx, client, rawURL, headers)
+
+	m.mu.Lock()
+	call.res = cloneProbeResult(res)
+	call.err = err
+	delete(m.probeInflight, key)
+	if err == nil && res != nil {
+		exp := m.nowFunc().Add(probeCacheTTL)
+		if len(m.probeCache) > 64 {
+			cutoff := m.nowFunc()
+			for k, v := range m.probeCache {
+				if !cutoff.Before(v.expiresAt) {
+					delete(m.probeCache, k)
+				}
+			}
+		}
+		m.probeCache[key] = cachedProbe{res: cloneProbeResult(res), expiresAt: exp}
+		if fin := strings.TrimSpace(res.FinalURL); fin != "" && fin != key {
+			m.probeCache[fin] = cachedProbe{res: cloneProbeResult(res), expiresAt: exp}
+		}
+	}
+	close(call.done)
+	m.mu.Unlock()
+
+	return cloneProbeResult(res), err
+}
+
 // Probe inspects rawURL with optional request headers and categorizes the
 // resolved file name.
 func (m *Manager) Probe(ctx context.Context, rawURL string, headers map[string]string) (*ProbeResponse, error) {
@@ -453,7 +541,7 @@ func (m *Manager) Probe(ctx context.Context, rawURL string, headers map[string]s
 	mergedHeaders := mergeDefaultHeaders(headers, cfg.UserAgent)
 	client := m.buildHTTPClient(cfg, 1)
 
-	res, err := engine.Probe(ctx, client, rawURL, mergedHeaders)
+	res, err := m.probeCached(ctx, client, rawURL, mergedHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -479,7 +567,7 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 	mergedHeaders := mergeDefaultHeaders(req.Headers, cfg.UserAgent)
 	client := m.buildHTTPClient(cfg, 1)
 
-	probe, err := engine.Probe(ctx, client, req.URL, mergedHeaders)
+	probe, err := m.probeCached(ctx, client, req.URL, mergedHeaders)
 	if err != nil {
 		return nil, err
 	}
@@ -619,6 +707,9 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 	if req.StartNow {
 		m.mu.Lock()
 		m.wantStart[rec.ID] = true
+		if probe != nil {
+			m.pendingProbes[rec.ID] = cloneProbeResult(probe)
+		}
 		m.mu.Unlock()
 		m.dispatchQueue(queueID)
 	}
@@ -1291,6 +1382,11 @@ func (m *Manager) launchDownload(rec store.DownloadRecord) {
 	cfg := m.Settings()
 	httpClient := m.buildHTTPClient(cfg, rec.MaxConns)
 
+	m.mu.Lock()
+	initialProbe := m.pendingProbes[rec.ID]
+	delete(m.pendingProbes, rec.ID)
+	m.mu.Unlock()
+
 	dlCfg := engine.DownloaderConfig{
 		ID:                rec.ID,
 		URL:               rec.URL,
@@ -1306,6 +1402,7 @@ func (m *Manager) launchDownload(rec store.DownloadRecord) {
 		PartWriterFactory: m.partWriterFactory,
 		StallThreshold:    m.stallThreshold,
 		Logf:              m.logf,
+		InitialProbe:      initialProbe,
 		IsProgressWatched: func() bool {
 			return m.IsDownloadWatched(rec.ID)
 		},

@@ -144,6 +144,7 @@ class ApiClient {
     final resp = await _post(
       Uri.parse('$baseUrl/api/v1/downloads'),
       jsonBody: true,
+      timeout: const Duration(seconds: 20),
       body: jsonEncode(<String, dynamic>{
         'url': url,
         if (headers != null && headers.isNotEmpty) 'headers': headers,

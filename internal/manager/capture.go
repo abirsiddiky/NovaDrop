@@ -244,7 +244,7 @@ func (m *Manager) enrichCaptureAsync(req CaptureRequest, rawExtFileName string, 
 	}
 
 	client := m.buildHTTPClient(cfg, 1)
-	probe, err := engine.Probe(probeCtx, client, targetURL, mergedHeaders)
+	probe, err := m.probeCached(probeCtx, client, targetURL, mergedHeaders)
 
 	var update CaptureUpdate
 	if err != nil {

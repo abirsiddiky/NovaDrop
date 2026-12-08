@@ -63,6 +63,7 @@ type DownloaderConfig struct {
 	StallThreshold    time.Duration
 	IsProgressWatched func() bool
 	Logf              func(format string, args ...any)
+	InitialProbe      *ProbeResult
 }
 
 // Downloader executes a single multi-segment HTTP download, managing network
@@ -85,6 +86,7 @@ type Downloader struct {
 	stallThreshold     time.Duration
 	isProgressWatched  func() bool
 	logf               func(format string, args ...any)
+	initialProbe       *ProbeResult
 	events             chan ProgressEvent
 	speed              *speedTracker
 	writer             *diskWriter
@@ -185,6 +187,7 @@ func initDownloader(state DownloadState, cfg DownloaderConfig) *Downloader {
 		stallThreshold:    cfg.StallThreshold,
 		isProgressWatched: cfg.IsProgressWatched,
 		logf:              cfg.Logf,
+		initialProbe:      cfg.InitialProbe,
 		events:            make(chan ProgressEvent, eventChannelBuffer),
 		speed:             newSpeedTracker(time.Now()),
 		volumeKey:         VolumeKey(state.FilePath),
@@ -371,9 +374,21 @@ func (d *Downloader) run(ctx context.Context, isResume bool) error {
 		}
 	}()
 
-	probeRes, err := Probe(runCtx, d.client, rawURL, headers)
-	if err != nil {
-		return d.handlePreStartFailure(ctx, err)
+	var (
+		probeRes *ProbeResult
+		err      error
+	)
+	d.mu.Lock()
+	cachedProbe := d.initialProbe
+	d.initialProbe = nil
+	d.mu.Unlock()
+	if !isResume && cachedProbe != nil {
+		probeRes = cachedProbe
+	} else {
+		probeRes, err = Probe(runCtx, d.client, rawURL, headers)
+		if err != nil {
+			return d.handlePreStartFailure(ctx, err)
+		}
 	}
 
 	useIfRange, err := d.prepareFilesAndSegments(runCtx, runCancel, probeRes, isResume)

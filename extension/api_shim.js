@@ -52,6 +52,7 @@ export const ext = {
   downloads: {
     onCreated: raw?.downloads?.onCreated,
     onDeterminingFilename: raw?.downloads?.onDeterminingFilename,
+    search: promisify(raw?.downloads, "search"),
     cancel: promisify(raw?.downloads, "cancel"),
     erase: promisify(raw?.downloads, "erase"),
     download: promisify(raw?.downloads, "download"),

@@ -250,10 +250,20 @@ async function finalizeDownloadCapture(item, suggestedName) {
   });
   if (!decision.capture) return;
 
-  // Cancel and erase the browser's own download first.
+  // Cancel and erase the browser's own download first (only cancel while still
+  // in progress so Chrome never logs "Download must be in progress").
+  let shouldCancel = item.state !== "complete" && item.state !== "interrupted";
   try {
-    await ext.downloads.cancel(item.id);
+    const matches = await ext.downloads.search({ id: item.id });
+    if (Array.isArray(matches) && matches.length > 0) {
+      shouldCancel = matches[0].state === "in_progress";
+    }
   } catch (_) {}
+  if (shouldCancel) {
+    try {
+      await ext.downloads.cancel(item.id);
+    } catch (_) {}
+  }
   try {
     await ext.downloads.erase({ id: item.id });
   } catch (_) {}
@@ -351,27 +361,26 @@ function handleDownloadCreated(item) {
 
 if (hasDeterminingFilename) {
   ext.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    // Always invoke suggest() synchronously BEFORE scheduling cancel() so
+    // Chrome never throws "Unchecked runtime.lastError: Download must be in progress".
     try {
-      if (item && typeof item.id === "number") {
-        const rawName = String(item.filename || "");
-        suggestedFilenames.set(item.id, rawName);
-        setTimeout(() => suggestedFilenames.delete(item.id), 10_000);
-        const entry = pendingDownloads.get(item.id);
-        if (entry && !entry.settled) {
-          entry.item = {
-            ...entry.item,
-            ...item,
-            filename: rawName || entry.item.filename,
-          };
-          settlePendingDownload(item.id, rawName);
-        }
+      suggest();
+    } catch (_) {}
+
+    if (item && typeof item.id === "number") {
+      const rawName = String(item.filename || "");
+      suggestedFilenames.set(item.id, rawName);
+      setTimeout(() => suggestedFilenames.delete(item.id), 10_000);
+      const entry = pendingDownloads.get(item.id);
+      if (entry && !entry.settled) {
+        entry.item = {
+          ...entry.item,
+          ...item,
+          filename: rawName || entry.item.filename,
+        };
+        setTimeout(() => settlePendingDownload(item.id, rawName), 0);
       }
-    } finally {
-      try {
-        suggest();
-      } catch (_) {}
     }
-    return true;
   });
 }
 

@@ -227,3 +227,71 @@ func (a *atomicUint64) Load() uint64 {
 	defer a.mu.Unlock()
 	return a.v
 }
+
+func TestManager_ProbeCacheAvoidsRedundantProbes(t *testing.T) {
+	var headCount int64
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			mu.Lock()
+			headCount++
+			mu.Unlock()
+		}
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Length", "4096")
+		w.Header().Set("Content-Disposition", `attachment; filename="fast.bin"`)
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(bytes.Repeat([]byte("A"), 4096))
+	}))
+	defer srv.Close()
+
+	st, err := store.OpenInMemory()
+	if err != nil {
+		t.Fatalf("OpenInMemory: %v", err)
+	}
+	defer st.Close()
+
+	mgr, err := manager.New(st, manager.Config{
+		DownloadsRoot:           t.TempDir(),
+		DisableTorrentDiscovery: true,
+	})
+	if err != nil {
+		t.Fatalf("manager.New: %v", err)
+	}
+	defer mgr.Close()
+
+	targetURL := srv.URL + "/fast.bin"
+	if _, err := mgr.Probe(context.Background(), targetURL, nil); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	res, err := mgr.Add(context.Background(), manager.AddRequest{
+		URL:          targetURL,
+		SavePath:     t.TempDir(),
+		MaxConns:     1,
+		StartNow:     true,
+		ShowProgress: true,
+	})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, err := mgr.Get(res.Download.ID)
+		if err == nil && cur.Status == engine.StatusCompleted {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotHeads := headCount
+	mu.Unlock()
+	if gotHeads != 1 {
+		t.Fatalf("expected exactly 1 HEAD probe across Probe + Add + Start, got %d", gotHeads)
+	}
+}

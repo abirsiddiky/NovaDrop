@@ -17,6 +17,7 @@ import (
 
 const (
 	probeTimeout      = 15 * time.Second
+	probeHEADTimeout  = 4 * time.Second
 	probeMaxRedirects = 10
 	defaultFileName   = "download.bin"
 )
@@ -47,7 +48,9 @@ func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 
 	httpClient := newProbeClient(client, headers)
 
-	res, shouldFallback, err := probeHEAD(probeCtx, httpClient, rawURL, headers)
+	headCtx, headCancel := context.WithTimeout(probeCtx, probeHEADTimeout)
+	res, shouldFallback, err := probeHEAD(headCtx, httpClient, rawURL, headers)
+	headCancel()
 	if err == nil {
 		return res, nil
 	}
