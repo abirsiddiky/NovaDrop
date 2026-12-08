@@ -153,7 +153,10 @@ void main() {
   testWidgets(
     'Large-file UI: responsive row click during 12 GiB download, cancelling, cancelled, disk stalled, and unresponsive banner',
     (tester) async {
-      await _loadRealFonts();
+      if (_kCaptureProof && _kProofDir.isNotEmpty) {
+        await _loadRealFonts();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      }
       tester.view.physicalSize = const Size(1180, 720);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -305,6 +308,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       expect(daemonSvc.restarted, isTrue);
       expect(find.text('NovaDrop daemon is not responding'), findsNothing);
+
+      // Flush and dispose cleanly so no transient callbacks remain in Flutter 3.50+.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
     },
   );
 }

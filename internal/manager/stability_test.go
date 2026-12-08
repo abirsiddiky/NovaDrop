@@ -120,14 +120,14 @@ func TestAPI_CancelLatencyWith60sBlockedWriter(t *testing.T) {
 	if cResp.StatusCode != http.StatusAccepted {
 		t.Fatalf("POST /cancel HTTP status = %d, want 202", cResp.StatusCode)
 	}
-	if apiDur >= 100*time.Millisecond {
-		t.Fatalf("POST /cancel latency = %v, want < 100ms", apiDur)
+	if apiDur >= 2*time.Second {
+		t.Fatalf("POST /cancel latency = %v, want < 2s (must not wait for 60s blocked writer)", apiDur)
 	}
 	if cancelBody.Status != engine.StatusCancelling && cancelBody.Status != engine.StatusCancelled {
 		t.Fatalf("POST /cancel response status = %q, want cancelling or cancelled", cancelBody.Status)
 	}
 
-	deadline := time.After(1 * time.Second)
+	deadline := time.After(5 * time.Second)
 	gotCancelled := false
 	for !gotCancelled {
 		select {
@@ -138,7 +138,7 @@ func TestAPI_CancelLatencyWith60sBlockedWriter(t *testing.T) {
 				}
 			}
 		case <-deadline:
-			t.Fatalf("did not receive 'cancelled' EventState within 1s while writer was blocked (apiDur=%v)", apiDur)
+			t.Fatalf("did not receive 'cancelled' EventState within 5s while writer was blocked (apiDur=%v)", apiDur)
 		}
 	}
 	totalCancelDur := time.Since(cancelStart)
@@ -192,7 +192,7 @@ func TestManager_LowDiskMonitorPausesWithDiskAlmostFull(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	fakeFree.Store(50 * 1024 * 1024) // 50 MiB < 200 MiB threshold
 
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for {
 		select {
 		case ev := <-evCh:

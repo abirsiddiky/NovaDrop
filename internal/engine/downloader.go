@@ -1620,7 +1620,12 @@ func (d *Downloader) finalizeSuccess() error {
 			if errors.Is(err, errWriterAborted) {
 				d.mu.Lock()
 				reason := d.stopReason
+				fatalErr := d.fatalErr
 				cleanupFn := d.onCloseCleanup
+				if fatalErr != nil && reason == "" {
+					d.mu.Unlock()
+					return d.failWithError(fatalErr)
+				}
 				if reason == "cancel" {
 					d.state.Status = StatusCancelled
 				} else {

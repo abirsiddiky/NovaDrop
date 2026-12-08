@@ -360,6 +360,12 @@ func (w *diskWriter) FlushAndClose(clearSparseOnDone bool) error {
 		w.writeErrMu.Unlock()
 		return err
 	case <-w.abortCh:
+		w.writeErrMu.Lock()
+		err := w.writeErr
+		w.writeErrMu.Unlock()
+		if err != nil {
+			return err
+		}
 		return errWriterAborted
 	}
 }
@@ -536,16 +542,16 @@ func (w *diskWriter) run() {
 		}
 
 		if err != nil {
+			isFatal := IsDiskFullError(err)
+			if isFatal {
+				err = fmt.Errorf("%w: %v", ErrDiskFull, err)
+			}
 			w.writeErrMu.Lock()
 			if w.writeErr == nil {
 				w.writeErr = err
 			}
 			w.writeErrMu.Unlock()
 
-			isFatal := IsDiskFullError(err)
-			if isFatal {
-				err = fmt.Errorf("%w: %v", ErrDiskFull, err)
-			}
 			if w.cfg.onError != nil {
 				w.cfg.onError(err, isFatal)
 			}

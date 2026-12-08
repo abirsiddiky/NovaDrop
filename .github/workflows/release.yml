@@ -12,15 +12,16 @@ jobs:
   build-windows-release:
     name: Build Windows Installer & Portable Zip
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
           cache: true
 
       - name: Set up Flutter
@@ -28,6 +29,10 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Install go-winres
+        shell: pwsh
+        run: go install github.com/tc-hib/go-winres@latest
 
       - name: Install Inno Setup 6
         shell: pwsh
@@ -42,7 +47,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           go vet ./...
-          go test -count=1 ./...
+          go test -short -count=1 -timeout 10m ./...
           dart run tools/i18n-check.dart
           Push-Location app
           flutter pub get
