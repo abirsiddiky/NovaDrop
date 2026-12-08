@@ -75,13 +75,109 @@ String formatElapsedDuration(int seconds) {
   return '${s}s';
 }
 
+/// Returns true when a newly spawned `--progress` window should exit silently
+/// without ever showing on screen because the download has already ended.
+///
+/// For auto-opened windows (`--auto`), if the download finished (or was
+/// cancelled / deleted) while the child process was still booting, popping up
+/// a stale progress window after the download ended is jarring and wrong.
+bool shouldAbortProgressWindowOnStartup(
+  DownloadItem? item, {
+  required bool autoOpened,
+}) {
+  if (item == null) return autoOpened;
+  if (item.isCancelled) return true;
+  if (autoOpened && item.isCompleted) return true;
+  return false;
+}
+
+String _resolveDaemonDataDir(String exeDir, bool isPortable) {
+  if (isPortable) {
+    return '$exeDir${Platform.pathSeparator}data';
+  }
+  if (Platform.isWindows) {
+    final appData = Platform.environment['APPDATA'];
+    if (appData != null && appData.isNotEmpty) {
+      return '$appData\\NovaDrop';
+    }
+  }
+  final home = Platform.environment['HOME'] ?? exeDir;
+  return '$home/.config/NovaDrop';
+}
+
+/// Reads `daemon.json` and verifies `/api/v1/health` WITHOUT ever spawning
+/// `novadropd.exe`.
+Future<ApiClient?> _readDaemonClientReadOnlyGlobal() async {
+  try {
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final portableFlag = File('$exeDir${Platform.pathSeparator}portable.flag');
+    final isPortable = portableFlag.existsSync();
+    final dataDir = _resolveDaemonDataDir(exeDir, isPortable);
+    final infoFile = File('$dataDir${Platform.pathSeparator}daemon.json');
+    if (!infoFile.existsSync()) return null;
+    final raw = await infoFile.readAsString();
+    final map = jsonDecode(raw) as Map<String, dynamic>;
+    final port = (map['port'] as num?)?.toInt() ?? 0;
+    final token = (map['token'] ?? '').toString();
+    if (port <= 0 || token.isEmpty) return null;
+    final candidate = ApiClient(port: port, token: token);
+    if (await candidate.health()) {
+      return candidate;
+    }
+    candidate.close();
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Boots the lightweight `--progress <downloadId>` process: no tray icon, no
 /// menu bar, no main window, and never starts `novadropd.exe`.
 Future<void> runProgressWindowApp({
   required String downloadId,
   int cascadeSlot = 0,
+  bool autoOpened = false,
 }) async {
   final prefs = await LocalUiPrefs.load();
+
+  // Check current download status BEFORE showing the native window so a fast
+  // download that already finished while this process was booting never pops
+  // up a progress window after completion.
+  ApiClient? initialClient;
+  DownloadItem? initialItem;
+  AppSettings? initialSettings;
+  if (!kIsWeb) {
+    initialClient = await _readDaemonClientReadOnlyGlobal();
+    if (initialClient != null) {
+      try {
+        final results = await Future.wait<dynamic>(<Future<dynamic>>[
+          initialClient.getDownload(downloadId),
+          initialClient.getSettings().catchError((_) => const AppSettings()),
+        ]);
+        initialItem = results[0] as DownloadItem;
+        initialSettings = results[1] as AppSettings;
+      } catch (_) {
+        initialItem = null;
+      }
+      if (shouldAbortProgressWindowOnStartup(
+        initialItem,
+        autoOpened: autoOpened,
+      )) {
+        try {
+          await initialClient
+              .sendUiCommand(
+                target: 'main',
+                cmd: 'progress_closed:$downloadId',
+              )
+              .timeout(const Duration(milliseconds: 300));
+        } catch (_) {}
+        initialClient.close();
+        exit(0);
+      }
+    } else if (autoOpened) {
+      exit(0);
+    }
+  }
 
   if (!kIsWeb && Platform.isWindows) {
     await windowManager.ensureInitialized();
@@ -96,6 +192,25 @@ Future<void> runProgressWindowApp({
       titleBarStyle: TitleBarStyle.hidden,
     );
     await windowManager.waitUntilReadyToShow(options, () async {
+      final client = initialClient;
+      if (autoOpened && client != null) {
+        try {
+          final latest = await client.getDownload(downloadId);
+          initialItem = latest;
+          if (shouldAbortProgressWindowOnStartup(latest, autoOpened: true)) {
+            try {
+              await client
+                  .sendUiCommand(
+                    target: 'main',
+                    cmd: 'progress_closed:$downloadId',
+                  )
+                  .timeout(const Duration(milliseconds: 300));
+            } catch (_) {}
+            client.close();
+            exit(0);
+          }
+        } catch (_) {}
+      }
       await windowManager.setAsFrameless();
       await windowManager.setHasShadow(false);
       await windowManager.setResizable(false);
@@ -127,6 +242,10 @@ Future<void> runProgressWindowApp({
     ProgressWindowApp(
       downloadId: downloadId,
       initialPrefs: prefs,
+      autoOpened: autoOpened,
+      initialClient: initialClient,
+      initialItem: initialItem,
+      initialSettings: initialSettings,
     ),
   );
 }
@@ -137,10 +256,18 @@ class ProgressWindowApp extends StatefulWidget {
     super.key,
     required this.downloadId,
     required this.initialPrefs,
+    this.autoOpened = false,
+    this.initialClient,
+    this.initialItem,
+    this.initialSettings,
   });
 
   final String downloadId;
   final LocalUiPrefs initialPrefs;
+  final bool autoOpened;
+  final ApiClient? initialClient;
+  final DownloadItem? initialItem;
+  final AppSettings? initialSettings;
 
   @override
   State<ProgressWindowApp> createState() => _ProgressWindowAppState();
@@ -178,6 +305,18 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         : WhenFinishedMode.closeWindow;
     _themePref = widget.initialPrefs.theme;
     _langPref = widget.initialPrefs.language;
+    if (widget.initialItem != null) {
+      _item = widget.initialItem;
+      _loading = false;
+    }
+    if (widget.initialSettings != null) {
+      final s = widget.initialSettings!;
+      _whenFinishedMode = s.showCompletionDialog
+          ? WhenFinishedMode.showCompletionDialog
+          : WhenFinishedMode.closeWindow;
+      if (s.theme.isNotEmpty) _themePref = s.theme;
+      if (s.language.isNotEmpty) _langPref = s.language;
+    }
 
     if (!kIsWeb && Platform.isWindows) {
       windowManager.addListener(this);
@@ -206,7 +345,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
   }
 
   Future<void> _connectDaemon() async {
-    final client = await _readDaemonClientReadOnly();
+    final client = widget.initialClient ?? await _readDaemonClientReadOnly();
     if (!mounted) {
       client?.close();
       return;
@@ -231,13 +370,27 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     );
 
     try {
-      final results = await Future.wait<dynamic>(<Future<dynamic>>[
-        client.getDownload(widget.downloadId),
-        client.getSettings().catchError((_) => const AppSettings()),
-      ]);
+      DownloadItem item;
+      AppSettings settings;
+      if (widget.initialItem != null && widget.initialSettings != null) {
+        item = widget.initialItem!;
+        settings = widget.initialSettings!;
+      } else {
+        final results = await Future.wait<dynamic>(<Future<dynamic>>[
+          client.getDownload(widget.downloadId),
+          client.getSettings().catchError((_) => const AppSettings()),
+        ]);
+        item = results[0] as DownloadItem;
+        settings = results[1] as AppSettings;
+      }
       if (!mounted) return;
-      final item = results[0] as DownloadItem;
-      final settings = results[1] as AppSettings;
+      if (shouldAbortProgressWindowOnStartup(
+        item,
+        autoOpened: widget.autoOpened,
+      )) {
+        unawaited(_closeSelf());
+        return;
+      }
       setState(() {
         _item = item;
         _loading = false;
@@ -279,43 +432,8 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
 
   /// Reads `daemon.json` and verifies `/api/v1/health` WITHOUT ever spawning
   /// `novadropd.exe`.
-  Future<ApiClient?> _readDaemonClientReadOnly() async {
-    try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
-      final portableFlag = File('$exeDir${Platform.pathSeparator}portable.flag');
-      final isPortable = portableFlag.existsSync();
-      final dataDir = _resolveDataDir(exeDir, isPortable);
-      final infoFile = File('$dataDir${Platform.pathSeparator}daemon.json');
-      if (!infoFile.existsSync()) return null;
-      final raw = await infoFile.readAsString();
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      final port = (map['port'] as num?)?.toInt() ?? 0;
-      final token = (map['token'] ?? '').toString();
-      if (port <= 0 || token.isEmpty) return null;
-      final candidate = ApiClient(port: port, token: token);
-      if (await candidate.health()) {
-        return candidate;
-      }
-      candidate.close();
-      return null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  String _resolveDataDir(String exeDir, bool isPortable) {
-    if (isPortable) {
-      return '$exeDir${Platform.pathSeparator}data';
-    }
-    if (Platform.isWindows) {
-      final appData = Platform.environment['APPDATA'];
-      if (appData != null && appData.isNotEmpty) {
-        return '$appData\\NovaDrop';
-      }
-    }
-    final home = Platform.environment['HOME'] ?? exeDir;
-    return '$home/.config/NovaDrop';
-  }
+  Future<ApiClient?> _readDaemonClientReadOnly() =>
+      _readDaemonClientReadOnlyGlobal();
 
   void _handleEvent(DaemonEvent event) {
     if (!mounted) return;

@@ -2,7 +2,22 @@
 
 <p align="center"><strong>Fast. Free. Open source.</strong> — A multi-segment desktop download manager built with Go and Flutter.</p>
 
-<p align="center"><a href="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml/badge.svg"></a></p>
+<p align="center">
+  <a href="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
+  <img alt="Platform: Windows" src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white">
+</p>
+
+<p align="center">
+  <img alt="Go" src="https://img.shields.io/badge/Go-Pure%20Go-00ADD8?logo=go&logoColor=white">
+  <img alt="Flutter" src="https://img.shields.io/badge/Flutter-Material%203-02569B?logo=flutter&logoColor=white">
+  <img alt="Dart" src="https://img.shields.io/badge/Dart-Desktop%20UI-0175C2?logo=dart&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-modernc-003B57?logo=sqlite&logoColor=white">
+  <img alt="JavaScript" src="https://img.shields.io/badge/JavaScript-MV3%20Extension-F7DF1E?logo=javascript&logoColor=black">
+  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white">
+  <img alt="MCP" src="https://img.shields.io/badge/MCP-Server-111827">
+  <img alt="Inno Setup" src="https://img.shields.io/badge/Inno%20Setup-6-4B5563">
+</p>
 
 **NovaDrop** is a free, open-source, multi-segment desktop download manager built from scratch with a pure-Go background daemon (`novadropd`) and a Material 3 Flutter Windows desktop interface (`novadrop_ui`).
 
@@ -18,14 +33,21 @@
 
 ## Screenshots
 
-<!-- Replace these placeholders with captured screenshots from a fresh release build -->
-| Main Window | Multi-Segment Progress |
-| :---: | :---: |
-| ![Main window placeholder](docs/photo/main.png) | ![Progress dialog placeholder](docs/photo/progress.png) |
+### Main Window
 
-| Browser Capture Dialog | Bangla Layout |
-| :---: | :---: |
-| ![Capture dialog placeholder](docs/photo/capture.png) | ![Bangla RTL placeholder](docs/photo/bangla.png) |
+![NovaDrop Main Window](docs/photo/main.png)
+
+### Multi-Segment Progress
+
+![NovaDrop Multi-Segment Progress Window](docs/photo/progress.png)
+
+### Browser Capture Dialog
+
+![NovaDrop Browser Capture Dialog](docs/photo/capture.png)
+
+### Bangla Layout
+
+![NovaDrop Bangla Interface](docs/photo/bangla.png)
 
 ## Quick Start
 

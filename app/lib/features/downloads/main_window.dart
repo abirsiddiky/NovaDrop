@@ -461,6 +461,13 @@ class _MainWindowState extends ConsumerState<MainWindow>
 
   void _handleAutoProgress(String downloadId) {
     if (kDemoMode || kIsWeb || !Platform.isWindows) return;
+    bool isStillActive() {
+      final item = ref.read(downloadsProvider).byId[downloadId];
+      if (item == null) return false;
+      return !item.isCompleted && !item.isCancelled;
+    }
+
+    if (!isStillActive()) return;
     final settings = ref.read(downloadsProvider).settings;
     unawaited(
       _progressLauncher.openForDownload(
@@ -469,6 +476,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
         api: ref.read(daemonServiceProvider).api,
         enabled: settings.showProgressWindow,
         maxWindows: settings.maxProgressWindows,
+        shouldStillOpen: isStillActive,
       ),
     );
   }

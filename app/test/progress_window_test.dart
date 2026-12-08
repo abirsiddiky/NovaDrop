@@ -413,9 +413,9 @@ void main() {
       isFalse,
     );
     expect(spawned.length, 3);
-    expect(spawned[0], <String>['--progress', 'dl-1', '--cascade', '0']);
-    expect(spawned[1], <String>['--progress', 'dl-2', '--cascade', '1']);
-    expect(spawned[2], <String>['--progress', 'dl-3', '--cascade', '2']);
+    expect(spawned[0], <String>['--progress', 'dl-1', '--cascade', '0', '--auto']);
+    expect(spawned[1], <String>['--progress', 'dl-2', '--cascade', '1', '--auto']);
+    expect(spawned[2], <String>['--progress', 'dl-3', '--cascade', '2', '--auto']);
 
     expect(
       await launcher.openForDownload(
@@ -444,7 +444,7 @@ void main() {
       isTrue,
     );
     expect(spawned.length, 4);
-    expect(spawned[3], <String>['--progress', 'dl-4', '--cascade', '1']);
+    expect(spawned[3], <String>['--progress', 'dl-4', '--cascade', '1', '--auto']);
   });
 
   test('ProgressWindowLauncher serializes concurrent auto-opens under maxWindows', () async {
@@ -476,6 +476,64 @@ void main() {
 
     expect(results.where((r) => r).length, 3);
     expect(spawned.length, 3);
-    expect(spawned.map((a) => a.last).toList(), <String>['0', '1', '2']);
+    expect(spawned.map((a) => a[3]).toList(), <String>['0', '1', '2']);
+  });
+
+  test('ProgressWindowLauncher skips auto-open if download already finished', () async {
+    final spawned = <List<String>>[];
+    final launcher = ProgressWindowLauncher(
+      executablePath: r'C:\NovaDrop\novadrop_ui.exe',
+      spawner: (exe, args) async {
+        spawned.add(args);
+        return 6001;
+      },
+      livePidsResolver: (_) async => <int>{},
+    );
+
+    final opened = await launcher.openForDownload(
+      'dl-done',
+      auto: true,
+      api: null,
+      enabled: true,
+      maxWindows: 3,
+      shouldStillOpen: () => false,
+    );
+    expect(opened, isFalse);
+    expect(spawned, isEmpty);
+  });
+
+  test('shouldAbortProgressWindowOnStartup aborts auto-opened completed/cancelled downloads', () {
+    expect(
+      shouldAbortProgressWindowOnStartup(
+        _sampleItem(status: 'completed', downloaded: 100, totalSize: 100),
+        autoOpened: true,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldAbortProgressWindowOnStartup(
+        _sampleItem(status: 'cancelled'),
+        autoOpened: true,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldAbortProgressWindowOnStartup(null, autoOpened: true),
+      isTrue,
+    );
+    expect(
+      shouldAbortProgressWindowOnStartup(
+        _sampleItem(status: 'downloading'),
+        autoOpened: true,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldAbortProgressWindowOnStartup(
+        _sampleItem(status: 'completed', downloaded: 100, totalSize: 100),
+        autoOpened: false,
+      ),
+      isFalse,
+    );
   });
 }

@@ -57,9 +57,11 @@ Future<void> main(List<String> args) async {
   if (progressDownloadId != null && progressDownloadId.isNotEmpty) {
     final cascadeRaw = _extractOptionArg(args, '--cascade');
     final cascadeSlot = int.tryParse(cascadeRaw ?? '') ?? 0;
+    final autoOpened = args.contains('--auto');
     await runProgressWindowApp(
       downloadId: progressDownloadId,
       cascadeSlot: cascadeSlot < 0 ? 0 : cascadeSlot,
+      autoOpened: autoOpened,
     );
     return;
   }

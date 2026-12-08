@@ -103,6 +103,7 @@ class ProgressWindowLauncher {
     required ApiClient? api,
     required bool enabled,
     required int maxWindows,
+    bool Function()? shouldStillOpen,
   }) {
     final completer = Completer<bool>();
     _serial = _serial.then((_) async {
@@ -113,6 +114,7 @@ class ProgressWindowLauncher {
           api: api,
           enabled: enabled,
           maxWindows: maxWindows,
+          shouldStillOpen: shouldStillOpen,
         );
         completer.complete(opened);
       } catch (_) {
@@ -128,11 +130,22 @@ class ProgressWindowLauncher {
     required ApiClient? api,
     required bool enabled,
     required int maxWindows,
+    bool Function()? shouldStillOpen,
   }) async {
     if (downloadId.isEmpty) return false;
     if (kIsWeb) return false;
+    if (auto && !enabled) return false;
+    if (auto && shouldStillOpen != null && !shouldStillOpen()) return false;
 
-    await _pruneDeadEntries();
+    final limit = maxWindows.clamp(1, 10);
+    // Only shell out to tasklist when we actually need to check an existing
+    // entry or reclaim a slot at the max-window limit, avoiding 200-500 ms
+    // spawn latency on fast downloads.
+    if (_open.containsKey(downloadId) || (auto && _open.length >= limit)) {
+      await _pruneDeadEntries();
+    }
+
+    if (auto && shouldStillOpen != null && !shouldStillOpen()) return false;
 
     if (_open.containsKey(downloadId)) {
       if (api != null) {
@@ -147,8 +160,6 @@ class ProgressWindowLauncher {
     }
 
     if (auto) {
-      if (!enabled) return false;
-      final limit = maxWindows.clamp(1, 10);
       if (_open.length >= limit) {
         return false;
       }
@@ -156,11 +167,15 @@ class ProgressWindowLauncher {
 
     final slot = _allocateSlot();
     final exe = executablePath ?? Platform.resolvedExecutable;
+    final args = <String>[
+      '--progress',
+      downloadId,
+      '--cascade',
+      '$slot',
+      if (auto) '--auto',
+    ];
     try {
-      final pid = await _spawner(
-        exe,
-        <String>['--progress', downloadId, '--cascade', '$slot'],
-      );
+      final pid = await _spawner(exe, args);
       _open[downloadId] = _OpenProgressEntry(pid: pid, slot: slot);
       return true;
     } catch (_) {
