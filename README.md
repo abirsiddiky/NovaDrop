@@ -23,7 +23,7 @@
 | :---: | :---: |
 | ![Main window placeholder](docs/photo/main.png) | ![Progress dialog placeholder](docs/photo/progress.png) |
 
-| Browser Capture Dialog | Arabic RTL Layout |
+| Browser Capture Dialog | Bangla Layout |
 | :---: | :---: |
 | ![Capture dialog placeholder](docs/photo/capture.png) | ![Bangla RTL placeholder](docs/photo/bangla.png) |
 
