@@ -43,13 +43,20 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Go vet, build, and tests (pure Go, CGO_ENABLED=0)
+      - name: Go vet (pure Go, CGO_ENABLED=0)
         env:
           CGO_ENABLED: '0'
-        run: |
-          go vet ./...
-          go build ./...
-          go test -short -count=1 -timeout 10m ./...
+        run: go vet ./...
+
+      - name: Go build (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: go build ./...
+
+      - name: Go tests (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: go test -short -count=1 -timeout 10m ./...
 
       - name: Cross-OS Go compile and vet check (linux, darwin, windows)
         if: runner.os == 'Linux'
@@ -68,13 +75,21 @@ jobs:
       - name: Validate ARB translations
         run: dart run tools/i18n-check.dart
 
-      - name: Flutter dependencies, gen-l10n, analyze, and tests
+      - name: Flutter pub get
         working-directory: app
-        run: |
-          flutter pub get
-          flutter gen-l10n
-          flutter analyze
-          flutter test
+        run: flutter pub get
+
+      - name: Flutter gen-l10n
+        working-directory: app
+        run: flutter gen-l10n
+
+      - name: Flutter analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Flutter test
+        working-directory: app
+        run: flutter test
 
       - name: Build Flutter Windows desktop UI (Windows only)
         if: runner.os == 'Windows'
