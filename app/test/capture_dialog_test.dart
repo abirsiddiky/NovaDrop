@@ -164,7 +164,10 @@ void main() {
       expect(find.text('my-custom-name.pdf'), findsOneWidget);
       expect(find.text('server-name.pdf'), findsNothing);
       expect(find.text('5.00 MiB'), findsOneWidget);
-      expect(find.text(r'C:\Downloads\Documents'), findsOneWidget);
+      expect(
+        find.text('C:\\Downloads${Platform.pathSeparator}Documents'),
+        findsOneWidget,
+      );
     },
   );
 

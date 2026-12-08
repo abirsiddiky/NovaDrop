@@ -16,12 +16,13 @@ func diskFreeSpaceOS(dir string) (uint64, string, error) {
 	var st syscall.Statfs_t
 	probeDir := absDir
 	for {
-		if err := syscall.Statfs(probeDir, &st); err == nil {
+		statErr := syscall.Statfs(probeDir, &st)
+		if statErr == nil {
 			return st.Bavail * uint64(st.Bsize), probeDir, nil
 		}
 		parent := filepath.Dir(probeDir)
 		if parent == probeDir {
-			return 0, "", err
+			return 0, "", statErr
 		}
 		probeDir = parent
 	}
