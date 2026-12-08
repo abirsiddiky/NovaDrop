@@ -5,10 +5,18 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -16,12 +24,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.23'
+          go-version-file: go.mod
           cache: true
 
       - name: Set up Flutter
@@ -31,17 +39,35 @@ jobs:
           cache: true
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
-      - name: Go vet and tests (pure Go, CGO_ENABLED=0)
+      - name: Go vet (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: go vet ./...
+
+      - name: Go build (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: go build ./...
+
+      - name: Go tests (pure Go, CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: '0'
+        run: go test -short -count=1 -timeout 10m ./...
+
+      - name: Cross-OS Go compile and vet check (linux, darwin, windows)
+        if: runner.os == 'Linux'
         env:
           CGO_ENABLED: '0'
         run: |
-          go vet ./...
-          go build ./...
-          go test -count=1 ./...
+          for target in linux darwin windows; do
+            echo "=== GOOS=$target ==="
+            GOOS="$target" go vet ./...
+            GOOS="$target" go build ./...
+          done
 
       - name: Extension unit tests
         run: node tools/extension-unit.test.mjs
@@ -49,15 +75,43 @@ jobs:
       - name: Validate ARB translations
         run: dart run tools/i18n-check.dart
 
-      - name: Flutter dependencies, gen-l10n, analyze, and tests
+      - name: Flutter pub get
         working-directory: app
-        run: |
-          flutter pub get
-          flutter gen-l10n
-          flutter analyze
-          flutter test
+        run: flutter pub get
+
+      - name: Flutter gen-l10n
+        working-directory: app
+        run: flutter gen-l10n
+
+      - name: Flutter analyze
+        working-directory: app
+        run: flutter analyze
+
+      - name: Flutter test
+        working-directory: app
+        run: flutter test
 
       - name: Build Flutter Windows desktop UI (Windows only)
         if: runner.os == 'Windows'
         working-directory: app
         run: flutter build windows --release
+
+  race:
+    name: Go race detector (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go race tests (CGO_ENABLED=1)
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -short -count=1 -timeout 10m ./internal/engine/... ./internal/manager/... ./internal/store/...

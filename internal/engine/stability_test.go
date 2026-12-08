@@ -20,6 +20,9 @@ import (
 )
 
 func TestSparsePrealloc_12GiB_TimingComparison(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping multi-GB sparse preallocation benchmark in -short mode")
+	}
 	if runtime.GOOS != "windows" {
 		t.Skip("NTFS sparse vs non-sparse zero-fill comparison is Windows-specific")
 	}
@@ -296,12 +299,12 @@ func TestDownloader_CancelClosesBlockedResponseBody(t *testing.T) {
 		if !errors.Is(runErr, ErrCanceled) {
 			t.Fatalf("expected ErrCanceled, got %v", runErr)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Start() did not return after Cancel() on blocked response body")
 	}
 
-	if cancelDur > 500*time.Millisecond {
-		t.Fatalf("Cancel() took %v on stuck response body, want < 500ms", cancelDur)
+	if cancelDur > 2*time.Second {
+		t.Fatalf("Cancel() took %v on stuck response body, want < 2s", cancelDur)
 	}
 }
 

@@ -1,8 +1,38 @@
 # Generated Windows resource objects (rebuilt by go-winres in tools/build-release.ps1)
 *.syso
 
-# Build outputs
+# Compiled binaries and archives
+bin/
 dist/
+*.exe
+*.dll
+*.zip
+
+# Flutter / Dart build & tooling artifacts
 app/build/
+.dart_tool/
+
+# Node.js dependencies
+node_modules/
 tools/brand/node_modules/
+
+# Runtime data, databases, downloads, and logs
+*.db
+*.db-wal
+*.db-shm
+*.part
+*.novadrop
+*.log
+daemon.json
+
+# Keys and secrets (never commit signing keys or credentials)
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local dev artifacts & editor/agent folders
+docs/dev/
 docs/screenshots/
+.claude/
+.gemini/

@@ -61,7 +61,7 @@ func TestInstallWatchdog_ResetsOnTransientMiss(t *testing.T) {
 	defer cancel()
 
 	var triggered atomic.Int32
-	go runInstallWatchdog(ctx, marker, 40*time.Millisecond, func() {
+	go runInstallWatchdog(ctx, marker, 120*time.Millisecond, func() {
 		triggered.Add(1)
 	}, nil)
 
@@ -69,11 +69,11 @@ func TestInstallWatchdog_ResetsOnTransientMiss(t *testing.T) {
 	if err := os.Remove(marker); err != nil {
 		t.Fatalf("remove marker: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond)
 	if err := os.WriteFile(marker, []byte("restored"), 0o644); err != nil {
 		t.Fatalf("restore marker: %v", err)
 	}
-	time.Sleep(120 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 
 	if triggered.Load() != 0 {
 		t.Fatalf("watchdog triggered on a single transient miss")
