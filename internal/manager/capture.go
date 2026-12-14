@@ -11,6 +11,7 @@ import (
 	"novadrop/internal/appdirs"
 	"novadrop/internal/engine"
 	"novadrop/internal/store"
+	"novadrop/internal/trace"
 )
 
 const (
@@ -175,6 +176,14 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 	if strings.TrimSpace(req.CaptureID) == "" {
 		req.CaptureID = newID()
 	}
+	trace.Log("daemon", req.CaptureID, "capture_recv", map[string]any{
+		"host": trace.SafeHost(req.URL),
+	})
+	// Fix E.4: warm the positive in-process DNS cache the moment a capture arrives.
+	engine.PrefetchDNS(req.URL)
+	if req.FinalURL != "" && req.FinalURL != req.URL {
+		engine.PrefetchDNS(req.FinalURL)
+	}
 
 	rawExtFileName := req.FileName
 	initialName := engine.ResolveCaptureFileName(engine.CaptureNameInput{
@@ -191,6 +200,7 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 			Type: EventCaptureRequest,
 			Data: req,
 		})
+		trace.Log("daemon", req.CaptureID, "capture_event_published", map[string]any{"queued": false})
 	} else {
 		now := m.nowFunc()
 		m.mu.Lock()
@@ -201,6 +211,7 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 		})
 		launcher := m.uiLauncher
 		m.mu.Unlock()
+		trace.Log("daemon", req.CaptureID, "capture_event_published", map[string]any{"queued": true})
 
 		if launcher != nil {
 			go func() {
@@ -243,7 +254,7 @@ func (m *Manager) enrichCaptureAsync(req CaptureRequest, rawExtFileName string, 
 		targetURL = strings.TrimSpace(req.URL)
 	}
 
-	client := m.buildHTTPClient(cfg, 1)
+	client := m.buildProbeHTTPClient(cfg)
 	probe, err := m.probeCached(probeCtx, client, targetURL, mergedHeaders)
 
 	var update CaptureUpdate

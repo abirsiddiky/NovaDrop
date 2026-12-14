@@ -17,6 +17,7 @@ import '../../core/daemon_service.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../downloads/downloads_provider.dart';
@@ -229,7 +230,13 @@ class _AddUrlDialogState extends ConsumerState<AddUrlDialog> {
     bool allowDuplicate = false,
   }) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    _probeDebounce?.cancel();
     final l10n = AppLocalizations.of(context)!;
+    if (startNow) {
+      TimelineTrace.log('main_ui', '', 'start_clicked', <String, Object?>{
+        'source': 'add_url_dialog',
+      });
+    }
 
     setState(() {
       _submitting = true;

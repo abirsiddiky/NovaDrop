@@ -103,11 +103,13 @@ class ApiClient {
     String? status,
     String? category,
     String? queueId,
+    bool recover = false,
   }) async {
     final params = <String, String>{};
     if (status != null && status.isNotEmpty) params['status'] = status;
     if (category != null && category.isNotEmpty) params['category'] = category;
     if (queueId != null && queueId.isNotEmpty) params['queueId'] = queueId;
+    if (recover) params['recover'] = '1';
     final uri = Uri.parse('$baseUrl/api/v1/downloads')
         .replace(queryParameters: params.isEmpty ? null : params);
     final resp = await _get(uri);

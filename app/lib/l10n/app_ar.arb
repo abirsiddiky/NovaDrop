@@ -431,6 +431,7 @@
   "actionShowProgressWindow": "إظهار نافذة التقدم",
   "optShowProgressWindow": "إظهار نافذة التقدم عند بدء التنزيل",
   "optShowCompletionDialog": "إظهار نافذة الاكتمال",
+  "optKeepProgressStandby": "إبقاء نافذة التقدم جاهزة للعرض الفوري",
   "optMaxProgressWindows": "الحد الأقصى لنوافذ التقدم في وقت واحد",
   "videoStageDownloadingVideo": "جارٍ تنزيل الفيديو",
   "videoStageDownloadingAudio": "جارٍ تنزيل الصوت",

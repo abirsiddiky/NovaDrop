@@ -4,6 +4,8 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include <screen_retriever_windows/screen_retriever_windows_plugin_c_api.h>
+#include <window_manager/window_manager_plugin.h>
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
                              UINT bring_to_front_msg,
@@ -31,7 +33,18 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
-  RegisterPlugins(flutter_controller_->engine());
+  if (transparent_frame_) {
+    // Lean plugin registration for detached progress/standby windows: skip
+    // tray, drag-and-drop OLE registration, and url_launcher.
+    ScreenRetrieverWindowsPluginCApiRegisterWithRegistrar(
+        flutter_controller_->engine()->GetRegistrarForPlugin(
+            "ScreenRetrieverWindowsPluginCApi"));
+    WindowManagerPluginRegisterWithRegistrar(
+        flutter_controller_->engine()->GetRegistrarForPlugin(
+            "WindowManagerPlugin"));
+  } else {
+    RegisterPlugins(flutter_controller_->engine());
+  }
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   if (transparent_frame_) {

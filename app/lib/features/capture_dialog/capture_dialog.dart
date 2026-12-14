@@ -14,6 +14,7 @@ import '../../core/daemon_service.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../downloads/downloads_provider.dart';
@@ -241,12 +242,23 @@ class _CaptureConfirmDialogState extends ConsumerState<CaptureConfirmDialog> {
 
   Future<void> _handleAction({required bool startNow}) async {
     final l10n = AppLocalizations.of(context)!;
+    if (startNow) {
+      TimelineTrace.log('main_ui', widget.request.captureId, 'start_clicked', <String, Object?>{
+        'source': 'capture_dialog',
+      });
+    }
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      await _persistPreferencesIfChecked();
+      // Never block Start on saving optional capture-dialog checkboxes unless
+      // an injected test hook expects deterministic ordering.
+      if (widget.onUpdateSettings != null) {
+        await _persistPreferencesIfChecked();
+      } else {
+        unawaited(_persistPreferencesIfChecked().catchError((_) {}));
+      }
 
       final hdrs = Map<String, String>.of(widget.request.headers);
       if (widget.request.referer.isNotEmpty && !hdrs.containsKey('Referer')) {

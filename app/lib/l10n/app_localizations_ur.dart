@@ -1419,6 +1419,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get optShowCompletionDialog => 'تکمیل کا ڈائیلاگ دکھائیں';
 
   @override
+  String get optKeepProgressStandby =>
+      'فوری ڈسپلے کے لیے پیش رفت ونڈو تیار رکھیں';
+
+  @override
   String get optMaxProgressWindows =>
       'ایک وقت میں زیادہ سے زیادہ پیش رفت ونڈوز';
 

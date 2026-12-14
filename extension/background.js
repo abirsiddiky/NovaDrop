@@ -298,6 +298,7 @@ async function finalizeDownloadCapture(item, suggestedName) {
     mime: String(item.mime || ""),
     referer,
     cookies,
+    extDownloadCreatedMs: typeof item._extCreatedMs === "number" ? item._extCreatedMs : Date.now(),
   };
   console.debug("[NovaDrop] capture payload", JSON.stringify(payload));
 
@@ -325,6 +326,7 @@ function settlePendingDownload(id, suggestedName) {
 
 function handleDownloadCreated(item) {
   if (!item || typeof item.id !== "number") return;
+  item._extCreatedMs = Date.now();
   const downloadUrl = String(item.finalUrl || item.url || "").trim();
   if (!downloadUrl) return;
 

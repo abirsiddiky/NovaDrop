@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api_client.dart';
 import '../../core/daemon_service.dart';
+import '../../core/events_service.dart';
 import '../../core/models.dart';
 import '../../core/progress_prefs.dart';
+import '../../core/timeline_trace.dart';
 
 /// Filter scopes selectable from the left category/queue sidebar.
 enum SidebarFilterKind { all, category, unfinished, finished, queue }
@@ -287,11 +289,14 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
 
   final Ref _ref;
   StreamSubscription<DaemonEvent>? _eventSub;
+  StreamSubscription<EventsConnectionState>? _wsConnSub;
+  bool _wsConnectedOnce = false;
+  final Set<String> _seenDownloadIds = <String>{};
   final _captureController = StreamController<CaptureRequest>.broadcast();
   final _captureUpdateController = StreamController<CaptureUpdate>.broadcast();
   final _recentCaptureUpdates = <String, CaptureUpdate>{};
   final _videoController = StreamController<VideoDetectedEvent>.broadcast();
-  final _autoProgressController = StreamController<String>.broadcast();
+  final _autoProgressController = StreamController<String>.broadcast(sync: true);
   final _uiCommandController =
       StreamController<({String target, String cmd})>.broadcast();
   final Map<String, DaemonEvent> _pendingProgressEvents =
@@ -299,6 +304,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
   Timer? _progressCoalesceTimer;
   Set<String> _openProgressWindowIds = <String>{};
   void Function(DownloadItem completed)? onAutoOpenCompleted;
+  void Function(DownloadItem item)? onAutoProgress;
 
   /// Broadcast stream of incoming browser `capture_request` events.
   Stream<CaptureRequest> get captureRequests => _captureController.stream;
@@ -329,6 +335,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
         showProgressWindow: prefs.showProgressWindow,
         showCompletionDialog: prefs.showCompletionDialog,
         maxProgressWindows: prefs.maxProgressWindows,
+        keepProgressStandby: prefs.keepProgressStandby,
         theme: prefs.theme,
         language: prefs.language,
       ),
@@ -339,15 +346,69 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
 
   void _bindDaemon(DaemonState daemon) {
     _eventSub?.cancel();
+    _wsConnSub?.cancel();
+    _wsConnectedOnce = false;
     final events = daemon.events;
     if (events != null) {
       _eventSub = events.events.listen(handleDaemonEvent);
+      _wsConnSub = events.connectionState.listen((wsState) {
+        if (wsState == EventsConnectionState.connected) {
+          if (_wsConnectedOnce) {
+            unawaited(_recoverMissedOnReconnect());
+          }
+          _wsConnectedOnce = true;
+        }
+      });
     }
     unawaited(refreshAll());
   }
 
+  /// Fix F: on WebSocket reconnect, query active downloads so a missed `added`
+  /// event during a transient drop cannot leave a download without its window.
+  Future<void> _recoverMissedOnReconnect() async {
+    final api = _api;
+    if (api == null || !mounted) return;
+    try {
+      final active = await api.listDownloads(
+        status: 'connecting,downloading,queued',
+        recover: true,
+      );
+      if (!mounted || active.isEmpty) return;
+      final nextById = Map<String, DownloadItem>.of(state.byId);
+      final newlyMissed = <DownloadItem>[];
+      for (final item in active) {
+        final wasKnown = _seenDownloadIds.contains(item.id) ||
+            state.byId.containsKey(item.id);
+        _seenDownloadIds.add(item.id);
+        nextById[item.id] = item;
+        if (!wasKnown &&
+            item.showProgress &&
+            !item.isCompleted &&
+            !item.isCancelled) {
+          newlyMissed.add(item);
+        }
+      }
+      for (final item in newlyMissed) {
+        onAutoProgress?.call(item);
+        _autoProgressController.add(item.id);
+      }
+      state = state.copyWith(byId: nextById);
+    } catch (_) {}
+  }
+
   /// Applies a WebSocket event directly to the normalized state.
   void handleDaemonEvent(DaemonEvent event) {
+    if (TimelineTrace.enabled && event.type != 'progress') {
+      final evId = event.data is Map<String, dynamic>
+          ? ((event.data as Map<String, dynamic>)['id'] ??
+                  (event.data as Map<String, dynamic>)['captureId'] ??
+                  '')
+              .toString()
+          : '';
+      TimelineTrace.log('main_ui', evId, 'ws_event_received', <String, Object?>{
+        'type': event.type,
+      });
+    }
     if (event.type == 'capture_request' && event.data is Map<String, dynamic>) {
       _captureController.add(
         CaptureRequest.fromJson(event.data as Map<String, dynamic>),
@@ -396,6 +457,22 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
       return;
     }
 
+    // Fix F: on a WebSocket event with showProgress:true, trigger the progress
+    // window spawn / standby reveal FIRST before updating tables or caches.
+    if ((event.type == 'added' || event.type == 'state') &&
+        event.data is Map<String, dynamic>) {
+      final m = event.data as Map<String, dynamic>;
+      final evId = (m['id'] ?? '').toString();
+      if (evId.isNotEmpty) {
+        _seenDownloadIds.add(evId);
+      }
+      if (m['showProgress'] == true && evId.isNotEmpty) {
+        final item = DownloadItem.fromJson(m);
+        onAutoProgress?.call(item);
+        _autoProgressController.add(evId);
+      }
+    }
+
     // Apply lifecycle events immediately (discarding any stale buffered progress for that id).
     if ((event.type == 'state' || event.type == 'added' || event.type == 'removed') &&
         event.data is Map<String, dynamic>) {
@@ -410,14 +487,10 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
       event,
       onAutoOpenCompleted: onAutoOpenCompleted,
     );
-    if ((event.type == 'added' || event.type == 'state') &&
-        event.data is Map<String, dynamic>) {
-      final m = event.data as Map<String, dynamic>;
-      if (m['showProgress'] == true) {
-        final id = (m['id'] ?? '').toString();
-        if (id.isNotEmpty) {
-          _autoProgressController.add(id);
-        }
+    if (event.type == 'added' && event.data is Map<String, dynamic>) {
+      final addedId = ((event.data as Map<String, dynamic>)['id'] ?? '').toString();
+      if (addedId.isNotEmpty) {
+        TimelineTrace.log('main_ui', addedId, 'main_table_row_added');
       }
     }
   }
@@ -467,6 +540,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
       final map = <String, DownloadItem>{
         for (final item in items) item.id: item,
       };
+      _seenDownloadIds.addAll(map.keys);
       final validSelected =
           state.selectedIds.where(map.containsKey).toSet();
       state = state.copyWith(
@@ -480,6 +554,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
           showProgressWindow: settings.showProgressWindow,
           showCompletionDialog: settings.showCompletionDialog,
           maxProgressWindows: settings.maxProgressWindows,
+          keepProgressStandby: settings.keepProgressStandby,
           theme: settings.theme,
           language: settings.language,
         ),
@@ -766,6 +841,9 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
     final int? maxProgressWindows = patch['maxProgressWindows'] is num
         ? (patch['maxProgressWindows'] as num).toInt().clamp(1, 10)
         : null;
+    final bool? keepProgressStandby = patch['keepProgressStandby'] is bool
+        ? patch['keepProgressStandby'] as bool
+        : null;
     final String? theme =
         patch['theme'] is String ? patch['theme'] as String : null;
     final String? language =
@@ -774,12 +852,14 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
     if (showProgressWindow != null ||
         showCompletionDialog != null ||
         maxProgressWindows != null ||
+        keepProgressStandby != null ||
         theme != null ||
         language != null) {
       await LocalUiPrefs.save(
         showProgressWindow: showProgressWindow,
         showCompletionDialog: showCompletionDialog,
         maxProgressWindows: maxProgressWindows,
+        keepProgressStandby: keepProgressStandby,
         theme: theme,
         language: language,
       );
@@ -788,6 +868,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
           showProgressWindow: showProgressWindow,
           showCompletionDialog: showCompletionDialog,
           maxProgressWindows: maxProgressWindows,
+          keepProgressStandby: keepProgressStandby,
           theme: theme,
           language: language,
         ),
@@ -802,6 +883,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
       showProgressWindow: updated.showProgressWindow,
       showCompletionDialog: updated.showCompletionDialog,
       maxProgressWindows: updated.maxProgressWindows,
+      keepProgressStandby: updated.keepProgressStandby,
       theme: updated.theme,
       language: updated.language,
     );
@@ -811,6 +893,7 @@ class DownloadsNotifier extends StateNotifier<DownloadsState> {
   @override
   void dispose() {
     _eventSub?.cancel();
+    _wsConnSub?.cancel();
     _captureController.close();
     _progressCoalesceTimer?.cancel();
     _captureUpdateController.close();

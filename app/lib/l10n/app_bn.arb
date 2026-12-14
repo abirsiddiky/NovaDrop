@@ -431,6 +431,7 @@
   "actionShowProgressWindow": "অগ্রগতি উইন্ডো দেখান",
   "optShowProgressWindow": "ডাউনলোড শুরু হলে অগ্রগতি উইন্ডো দেখান",
   "optShowCompletionDialog": "সম্পন্ন হওয়ার ডায়ালগ দেখান",
+  "optKeepProgressStandby": "তাৎক্ষণিক প্রদর্শনের জন্য একটি অগ্রগতি উইন্ডো প্রস্তুত রাখুন",
   "optMaxProgressWindows": "একসাথে সর্বোচ্চ অগ্রগতি উইন্ডো",
   "videoStageDownloadingVideo": "ভিডিও ডাউনলোড হচ্ছে",
   "videoStageDownloadingAudio": "অডিও ডাউনলোড হচ্ছে",

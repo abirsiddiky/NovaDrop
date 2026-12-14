@@ -649,6 +649,7 @@
   "actionShowProgressWindow": "Show progress window",
   "optShowProgressWindow": "Show a progress window when a download starts",
   "optShowCompletionDialog": "Show a completion dialog",
+  "optKeepProgressStandby": "Keep a progress window ready for instant display",
   "optMaxProgressWindows": "Maximum progress windows at once",
   "videoStageDownloadingVideo": "Downloading video",
   "videoStageDownloadingAudio": "Downloading audio",

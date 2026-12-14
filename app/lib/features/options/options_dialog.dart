@@ -15,6 +15,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../browser/browser_detector.dart';
@@ -51,6 +52,9 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
   late bool _showProgressWindow;
   late bool _showCompletionDialog;
   late int _maxProgressWindows;
+  late bool _keepProgressStandby;
+  bool _showDiagnostics = false;
+  late bool _timelineTraceEnabled;
 
   // Connection
   late int _maxConnsDefault;
@@ -102,6 +106,9 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
     _showProgressWindow = s.showProgressWindow;
     _showCompletionDialog = s.showCompletionDialog;
     _maxProgressWindows = s.maxProgressWindows.clamp(1, 10);
+    _keepProgressStandby = s.keepProgressStandby;
+    _timelineTraceEnabled = TimelineTrace.enabled;
+    _showDiagnostics = _timelineTraceEnabled;
 
     _maxConnsDefault = s.maxConnsDefault.clamp(1, 16);
     _globalSpeedCtrl = TextEditingController(
@@ -274,6 +281,7 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
           'showProgressWindow': _showProgressWindow,
           'showCompletionDialog': _showCompletionDialog,
           'maxProgressWindows': _maxProgressWindows,
+          'keepProgressStandby': _keepProgressStandby,
           'maxConnsDefault': _maxConnsDefault,
           'globalSpeedLimit': globalKB > 0 ? globalKB * 1024 : 0,
           'perDownloadLimit': perDlKB > 0 ? perDlKB * 1024 : 0,
@@ -496,6 +504,12 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
               label: l10n.optShowCompletionDialog,
               onChanged: (v) => setState(() => _showCompletionDialog = v),
             ),
+            const Divider(height: 1),
+            _OptionCheckRow(
+              value: _keepProgressStandby,
+              label: l10n.optKeepProgressStandby,
+              onChanged: (v) => setState(() => _keepProgressStandby = v),
+            ),
             const SizedBox(height: NovaSpace.s12),
             DropdownButtonFormField<int>(
               initialValue: _maxProgressWindows,
@@ -516,6 +530,23 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
                 if (v != null) setState(() => _maxProgressWindows = v);
               },
             ),
+            if (_showDiagnostics) ...<Widget>[
+              const SizedBox(height: NovaSpace.s8),
+              const Divider(height: 1),
+              _OptionCheckRow(
+                value: _timelineTraceEnabled,
+                label: 'Diagnostic timeline trace (timeline.log)',
+                onChanged: (v) {
+                  setState(() => _timelineTraceEnabled = v);
+                  TimelineTrace.setEnabled(v);
+                },
+              ),
+            ] else
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: () => setState(() => _showDiagnostics = true),
+                child: const SizedBox(height: 8, width: double.infinity),
+              ),
           ],
         ),
       ),

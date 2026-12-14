@@ -1,6 +1,7 @@
 /// NovaDrop Flutter Windows desktop application entry point.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 import 'core/daemon_service.dart';
 import 'core/demo_data.dart';
 import 'core/theme.dart';
+import 'core/timeline_trace.dart';
 import 'features/downloads/downloads_provider.dart';
 import 'features/downloads/main_window.dart';
 import 'features/language/language_picker_dialog.dart';
@@ -49,45 +51,49 @@ String? _extractOptionArg(List<String> args, String flag) {
 }
 
 Future<void> main(List<String> args) async {
+  // Parse CLI arguments before anything else so --progress and
+  // --progress-standby skip all main-window initialization.
+  final launchArgs = ProgressLaunchArgs.parse(args);
+  final isCaptureArg = args.contains('--capture');
+  final traceProc = launchArgs.isProgressOrStandby
+      ? 'progress_child'
+      : (isCaptureArg ? 'capture_ui' : 'main_ui');
+  TimelineTrace.log(traceProc, launchArgs.downloadId, 'main_entered', <String, Object?>{
+    if (launchArgs.standbyMode) 'standby': true,
+  });
+
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Detached progress window mode (`novadrop_ui.exe --progress <downloadId>`):
+  // Detached progress window or pre-warmed standby process:
   // never touches tray, main window, single-instance forwarding, or daemon start.
-  final progressDownloadId = _extractOptionArg(args, '--progress');
-  if (progressDownloadId != null && progressDownloadId.isNotEmpty) {
-    final cascadeRaw = _extractOptionArg(args, '--cascade');
-    final cascadeSlot = int.tryParse(cascadeRaw ?? '') ?? 0;
-    final autoOpened = args.contains('--auto');
+  if (launchArgs.isProgressOrStandby) {
+    TimelineTrace.log(traceProc, launchArgs.downloadId, 'args_parsed', <String, Object?>{
+      'cascade': launchArgs.cascadeSlot,
+      'auto': launchArgs.autoOpened,
+      'standby': launchArgs.standbyMode,
+    });
     await runProgressWindowApp(
-      downloadId: progressDownloadId,
-      cascadeSlot: cascadeSlot < 0 ? 0 : cascadeSlot,
-      autoOpened: autoOpened,
+      downloadId: launchArgs.downloadId,
+      cascadeSlot: launchArgs.cascadeSlot,
+      autoOpened: launchArgs.autoOpened,
+      standbyMode: launchArgs.standbyMode,
+      initialName: launchArgs.name,
+      initialUrlHost: launchArgs.urlHost,
+      initialSize: launchArgs.size,
+      initialSaveFolder: launchArgs.saveFolder,
+      initialTheme: launchArgs.theme,
+      initialLang: launchArgs.lang,
     );
     return;
   }
 
-  final startedForCapture = args.contains('--capture');
+  final startedForCapture = isCaptureArg;
   final initialVideoRequestId = _extractOptionArg(args, '--video');
   final startMinimized = args.contains('--minimized');
-
-  if (!kIsWeb && Platform.isWindows) {
-    await windowManager.ensureInitialized();
-    const windowOptions = WindowOptions(
-      size: Size(1180, 720),
-      minimumSize: Size(900, 560),
-      center: true,
-      title: 'NovaDrop',
-      titleBarStyle: TitleBarStyle.hidden,
-    );
-    await windowManager.waitUntilReadyToShow(windowOptions, () async {
-      if (startMinimized && !startedForCapture && initialVideoRequestId == null) {
-        await windowManager.hide();
-      } else {
-        await windowManager.show();
-        await windowManager.focus();
-      }
-    });
-  }
+  TimelineTrace.log(traceProc, '', 'args_parsed', <String, Object?>{
+    'capture': startedForCapture,
+    'minimized': startMinimized,
+  });
 
   final overrides = <Override>[
     if (kDemoMode) ...<Override>[
@@ -96,6 +102,35 @@ Future<void> main(List<String> args) async {
     ],
   ];
 
+  // Start window_manager configuration in parallel with runApp so the first
+  // frame renders without waiting serially on Win32 window setup (especially
+  // important for cold --capture launches).
+  if (!kIsWeb && Platform.isWindows) {
+    unawaited(() async {
+      await windowManager.ensureInitialized();
+      const windowOptions = WindowOptions(
+        size: Size(1180, 720),
+        minimumSize: Size(900, 560),
+        center: true,
+        title: 'NovaDrop',
+        titleBarStyle: TitleBarStyle.hidden,
+      );
+      await windowManager.waitUntilReadyToShow(windowOptions, () async {
+        if (startMinimized && !startedForCapture && initialVideoRequestId == null) {
+          await windowManager.hide();
+        } else {
+          await windowManager.show();
+          await windowManager.focus();
+          TimelineTrace.log(traceProc, '', 'window_shown');
+        }
+      });
+    }());
+  }
+
+  TimelineTrace.log(traceProc, '', 'run_app_called');
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    TimelineTrace.log(traceProc, '', 'first_frame_rendered');
+  });
   runApp(
     ProviderScope(
       overrides: overrides,

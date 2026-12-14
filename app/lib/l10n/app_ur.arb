@@ -431,6 +431,7 @@
   "actionShowProgressWindow": "پیش رفت ونڈو دکھائیں",
   "optShowProgressWindow": "ڈاؤن لوڈ شروع ہونے پر پیش رفت ونڈو دکھائیں",
   "optShowCompletionDialog": "تکمیل کا ڈائیلاگ دکھائیں",
+  "optKeepProgressStandby": "فوری ڈسپلے کے لیے پیش رفت ونڈو تیار رکھیں",
   "optMaxProgressWindows": "ایک وقت میں زیادہ سے زیادہ پیش رفت ونڈوز",
   "videoStageDownloadingVideo": "ویڈیو ڈاؤن لوڈ ہو رہی ہے",
   "videoStageDownloadingAudio": "آڈیو ڈاؤن لوڈ ہو رہی ہے",

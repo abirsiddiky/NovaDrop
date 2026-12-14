@@ -2570,6 +2570,12 @@ abstract class AppLocalizations {
   /// **'Show a completion dialog'**
   String get optShowCompletionDialog;
 
+  /// No description provided for @optKeepProgressStandby.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep a progress window ready for instant display'**
+  String get optKeepProgressStandby;
+
   /// No description provided for @optMaxProgressWindows.
   ///
   /// In en, this message translates to:

@@ -21,6 +21,7 @@ import '../../core/formatters.dart';
 import '../../core/models.dart';
 import '../../core/progress_prefs.dart';
 import '../../core/theme.dart';
+import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../language/language_picker_dialog.dart';
@@ -131,121 +132,263 @@ Future<ApiClient?> _readDaemonClientReadOnlyGlobal() async {
   }
 }
 
-/// Boots the lightweight `--progress <downloadId>` process: no tray icon, no
-/// menu bar, no main window, and never starts `novadropd.exe`.
+/// Extracts only scheme + host (+ optional port) from a URL, never keeping
+/// query strings, userinfo, paths, or auth tokens.
+String safeUrlHost(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty) return '';
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.host.isEmpty) return '';
+  final scheme = uri.scheme.isNotEmpty ? '${uri.scheme}://' : '';
+  final port = uri.hasPort ? ':${uri.port}' : '';
+  return '$scheme${uri.host}$port';
+}
+
+/// Extracts parent folder path from a file path or directory path.
+String safeParentFolder(String filePath) {
+  final trimmed = filePath.trim();
+  if (trimmed.isEmpty) return '';
+  try {
+    final sepIdx = trimmed.lastIndexOf(RegExp(r'[\\/]'));
+    if (sepIdx > 0) {
+      return trimmed.substring(0, sepIdx);
+    }
+  } catch (_) {}
+  return trimmed;
+}
+
+/// Parsed CLI arguments for `--progress <id>` and `--progress-standby`.
+class ProgressLaunchArgs {
+  const ProgressLaunchArgs({
+    required this.standbyMode,
+    required this.downloadId,
+    required this.cascadeSlot,
+    required this.autoOpened,
+    required this.name,
+    required this.urlHost,
+    required this.size,
+    required this.saveFolder,
+    required this.theme,
+    required this.lang,
+  });
+
+  final bool standbyMode;
+  final String downloadId;
+  final int cascadeSlot;
+  final bool autoOpened;
+  final String name;
+  final String urlHost;
+  final int size;
+  final String saveFolder;
+  final String theme;
+  final String lang;
+
+  bool get isProgressOrStandby => standbyMode || downloadId.isNotEmpty;
+
+  static String? _opt(List<String> args, String flag) {
+    final prefix = '$flag=';
+    for (var i = 0; i < args.length; i++) {
+      final a = args[i].trim();
+      if (a == flag && i + 1 < args.length) {
+        final val = args[i + 1].trim();
+        if (val.isNotEmpty) return val;
+      } else if (a.startsWith(prefix)) {
+        final val = a.substring(prefix.length).trim();
+        if (val.isNotEmpty) return val;
+      }
+    }
+    return null;
+  }
+
+  factory ProgressLaunchArgs.parse(List<String> args) {
+    final standby = args.contains('--progress-standby');
+    final id = _opt(args, '--progress') ?? '';
+    final cascadeRaw = _opt(args, '--cascade');
+    final cascade = (int.tryParse(cascadeRaw ?? '') ?? 0).clamp(0, 20);
+    final sizeRaw = _opt(args, '--size');
+    final size = int.tryParse(sizeRaw ?? '') ?? -1;
+    return ProgressLaunchArgs(
+      standbyMode: standby,
+      downloadId: standby ? '' : id,
+      cascadeSlot: cascade,
+      autoOpened: args.contains('--auto'),
+      name: _opt(args, '--name') ?? '',
+      urlHost: _opt(args, '--url-host') ?? '',
+      size: size,
+      saveFolder: _opt(args, '--save') ?? '',
+      theme: _opt(args, '--theme') ?? '',
+      lang: _opt(args, '--lang') ?? '',
+    );
+  }
+}
+
+/// Builds a connecting-state [DownloadItem] from initial metadata passed via
+/// CLI flags or standby `show` payload so frame 1 renders immediately without
+/// waiting for the daemon HTTP/WebSocket round-trip.
+DownloadItem? buildInitialProgressItem({
+  required String downloadId,
+  required String name,
+  required String urlHost,
+  required int size,
+  required String saveFolder,
+}) {
+  if (downloadId.isEmpty) return null;
+  final hasMetadata = name.isNotEmpty ||
+      urlHost.isNotEmpty ||
+      size >= 0 ||
+      saveFolder.isNotEmpty;
+  if (!hasMetadata) return null;
+  final displayName = name.isNotEmpty ? name : urlHost;
+  final filePath = saveFolder.isNotEmpty && displayName.isNotEmpty
+      ? '$saveFolder${Platform.pathSeparator}$displayName'
+      : saveFolder;
+  return DownloadItem(
+    id: downloadId,
+    url: urlHost,
+    finalUrl: '',
+    fileName: displayName,
+    filePath: filePath,
+    category: categoryForFileName(displayName),
+    totalSize: size,
+    downloaded: 0,
+    status: 'queued',
+    speedBps: 0,
+    etaSeconds: -1,
+    createdAt: DateTime.now().toUtc().toIso8601String(),
+    finishedAt: '',
+    lastTryAt: '',
+    description: '',
+    errorMessage: '',
+    queueId: 'main',
+    maxConns: 8,
+    kind: 'http',
+  );
+}
+
+/// Boots the lightweight `--progress <downloadId>` or `--progress-standby`
+/// process: no tray icon, no menu bar, no main window, and never starts
+/// `novadropd.exe`.
+///
+/// Fixes B, C, D: calls `runApp()` immediately with CLI initial data without
+/// blocking on SharedPreferences, daemon.json, or network round-trips.
 Future<void> runProgressWindowApp({
   required String downloadId,
   int cascadeSlot = 0,
   bool autoOpened = false,
+  bool standbyMode = false,
+  String initialName = '',
+  String initialUrlHost = '',
+  int initialSize = -1,
+  String initialSaveFolder = '',
+  String initialTheme = '',
+  String initialLang = '',
 }) async {
-  final prefs = await LocalUiPrefs.load();
+  final initialPrefs = LocalUiPrefs(
+    showProgressWindow: true,
+    showCompletionDialog: true,
+    maxProgressWindows: 3,
+    keepProgressStandby: true,
+    theme: initialTheme.isNotEmpty ? initialTheme : 'system',
+    language: initialLang.isNotEmpty ? initialLang : 'en',
+  );
 
-  // Check current download status BEFORE showing the native window so a fast
-  // download that already finished while this process was booting never pops
-  // up a progress window after completion.
-  ApiClient? initialClient;
-  DownloadItem? initialItem;
-  AppSettings? initialSettings;
-  if (!kIsWeb) {
-    initialClient = await _readDaemonClientReadOnlyGlobal();
-    if (initialClient != null) {
-      try {
-        final results = await Future.wait<dynamic>(<Future<dynamic>>[
-          initialClient.getDownload(downloadId),
-          initialClient.getSettings().catchError((_) => const AppSettings()),
-        ]);
-        initialItem = results[0] as DownloadItem;
-        initialSettings = results[1] as AppSettings;
-      } catch (_) {
-        initialItem = null;
-      }
-      if (shouldAbortProgressWindowOnStartup(
-        initialItem,
-        autoOpened: autoOpened,
-      )) {
-        try {
-          await initialClient
-              .sendUiCommand(
-                target: 'main',
-                cmd: 'progress_closed:$downloadId',
-              )
-              .timeout(const Duration(milliseconds: 300));
-        } catch (_) {}
-        initialClient.close();
-        exit(0);
-      }
-    } else if (autoOpened) {
-      exit(0);
-    }
-  }
+  final initialItem = standbyMode
+      ? null
+      : buildInitialProgressItem(
+          downloadId: downloadId,
+          name: initialName,
+          urlHost: initialUrlHost,
+          size: initialSize,
+          saveFolder: initialSaveFolder,
+        );
+
+  final windowReady = Completer<void>();
 
   if (!kIsWeb && Platform.isWindows) {
-    await windowManager.ensureInitialized();
-    const options = WindowOptions(
-      size: kProgressWindowSize,
-      minimumSize: kProgressWindowSize,
-      maximumSize: kProgressWindowSize,
-      center: true,
-      skipTaskbar: false,
-      backgroundColor: Colors.transparent,
-      title: 'NovaDrop',
-      titleBarStyle: TitleBarStyle.hidden,
-    );
-    await windowManager.waitUntilReadyToShow(options, () async {
-      final client = initialClient;
-      if (autoOpened && client != null) {
-        try {
-          final latest = await client.getDownload(downloadId);
-          initialItem = latest;
-          if (shouldAbortProgressWindowOnStartup(latest, autoOpened: true)) {
-            try {
-              await client
-                  .sendUiCommand(
-                    target: 'main',
-                    cmd: 'progress_closed:$downloadId',
-                  )
-                  .timeout(const Duration(milliseconds: 300));
-            } catch (_) {}
-            client.close();
-            exit(0);
+    unawaited(() async {
+      try {
+        await windowManager.ensureInitialized();
+        final options = WindowOptions(
+          size: kProgressWindowSize,
+          minimumSize: kProgressWindowSize,
+          maximumSize: kProgressWindowSize,
+          center: true,
+          skipTaskbar: standbyMode,
+          backgroundColor: Colors.transparent,
+          title: initialItem != null
+              ? formatProgressWindowTitle(initialItem)
+              : 'NovaDrop',
+          titleBarStyle: TitleBarStyle.hidden,
+        );
+        await windowManager.waitUntilReadyToShow(options, () async {
+          await windowManager.setAsFrameless();
+          await windowManager.setHasShadow(false);
+          await windowManager.setResizable(false);
+          await windowManager.setMaximizable(false);
+          await windowManager.setBackgroundColor(Colors.transparent);
+          if (standbyMode) {
+            await windowManager.setSkipTaskbar(true);
+            await windowManager.hide();
+            if (!windowReady.isCompleted) windowReady.complete();
+            return;
           }
-        } catch (_) {}
+          await windowManager.center();
+          if (cascadeSlot > 0) {
+            try {
+              final pos = await windowManager.getPosition();
+              final offset = cascadeSlot * kProgressCascadeStep;
+              await windowManager.setPosition(
+                Offset(pos.dx + offset, pos.dy + offset),
+              );
+            } catch (_) {}
+          }
+          // Wait for Flutter's first frame to finish rasterizing so the
+          // frameless rounded card is drawn with zero blank-frame flicker.
+          try {
+            await WidgetsBinding.instance.endOfFrame;
+          } catch (_) {}
+          // Bring to front once on first show, then return to normal z-order.
+          await windowManager.setAlwaysOnTop(true);
+          await windowManager.show();
+          await windowManager.focus();
+          TimelineTrace.log('progress_child', downloadId, 'window_shown');
+          if (!windowReady.isCompleted) windowReady.complete();
+          Future<void>.delayed(const Duration(milliseconds: 600), () async {
+            try {
+              await windowManager.setAlwaysOnTop(false);
+            } catch (_) {}
+          });
+        });
+      } catch (_) {
+        if (!windowReady.isCompleted) windowReady.complete();
       }
-      await windowManager.setAsFrameless();
-      await windowManager.setHasShadow(false);
-      await windowManager.setResizable(false);
-      await windowManager.setMaximizable(false);
-      await windowManager.setBackgroundColor(Colors.transparent);
-      await windowManager.center();
-      if (cascadeSlot > 0) {
-        try {
-          final pos = await windowManager.getPosition();
-          final offset = cascadeSlot * kProgressCascadeStep;
-          await windowManager.setPosition(
-            Offset(pos.dx + offset, pos.dy + offset),
-          );
-        } catch (_) {}
-      }
-      // Bring to front once on first show, then return to normal z-order.
-      await windowManager.setAlwaysOnTop(true);
-      await windowManager.show();
-      await windowManager.focus();
-      Future<void>.delayed(const Duration(milliseconds: 600), () async {
-        try {
-          await windowManager.setAlwaysOnTop(false);
-        } catch (_) {}
-      });
-    });
+    }());
+  } else {
+    windowReady.complete();
   }
 
+  TimelineTrace.log('progress_child', downloadId, 'run_app_called', <String, Object?>{
+    if (standbyMode) 'standby': true,
+  });
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    TimelineTrace.log('progress_child', downloadId, 'first_frame_rendered', <String, Object?>{
+      if (standbyMode) 'standby': true,
+    });
+    if (initialItem != null) {
+      TimelineTrace.log('progress_child', downloadId, 'first_data_rendered', <String, Object?>{
+        'source': 'cli_args',
+      });
+    }
+  });
   runApp(
     ProgressWindowApp(
       downloadId: downloadId,
-      initialPrefs: prefs,
+      initialPrefs: initialPrefs,
       autoOpened: autoOpened,
-      initialClient: initialClient,
+      standbyMode: standbyMode,
+      cascadeSlot: cascadeSlot,
       initialItem: initialItem,
-      initialSettings: initialSettings,
+      windowReady: windowReady.future,
     ),
   );
 }
@@ -257,17 +400,23 @@ class ProgressWindowApp extends StatefulWidget {
     required this.downloadId,
     required this.initialPrefs,
     this.autoOpened = false,
+    this.standbyMode = false,
+    this.cascadeSlot = 0,
     this.initialClient,
     this.initialItem,
     this.initialSettings,
+    this.windowReady,
   });
 
   final String downloadId;
   final LocalUiPrefs initialPrefs;
   final bool autoOpened;
+  final bool standbyMode;
+  final int cascadeSlot;
   final ApiClient? initialClient;
   final DownloadItem? initialItem;
   final AppSettings? initialSettings;
+  final Future<void>? windowReady;
 
   @override
   State<ProgressWindowApp> createState() => _ProgressWindowAppState();
@@ -275,10 +424,18 @@ class ProgressWindowApp extends StatefulWidget {
 
 class _ProgressWindowAppState extends State<ProgressWindowApp>
     with WindowListener {
+  static const Duration _kStandbyIdleTimeout = Duration(minutes: 30);
+  static const Duration _kStandbyUnreachableTimeout = Duration(seconds: 60);
+
   ApiClient? _api;
   EventsService? _events;
   StreamSubscription<DaemonEvent>? _eventSub;
   StreamSubscription<EventsConnectionState>? _wsStateSub;
+
+  late String _downloadId;
+  late bool _standbyMode;
+  late bool _autoOpened;
+  late int _cascadeSlot;
 
   DownloadItem? _item;
   List<SegmentInfo> _segments = const <SegmentInfo>[];
@@ -291,23 +448,35 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
   String _lastTitle = '';
   bool _closing = false;
   bool _didRunFinishActions = false;
+  bool _firstDataLogged = false;
   DateTime _openedAt = DateTime.now();
   DateTime? _completedAt;
   Timer? _autoCloseTimer;
   Timer? _focusReleaseTimer;
+  Timer? _standbyIdleTimer;
+  Timer? _standbyUnreachableTimer;
 
   @override
   void initState() {
     super.initState();
+    _downloadId = widget.downloadId;
+    _standbyMode = widget.standbyMode;
+    _autoOpened = widget.autoOpened;
+    _cascadeSlot = widget.cascadeSlot;
     _openedAt = DateTime.now();
     _whenFinishedMode = widget.initialPrefs.showCompletionDialog
         ? WhenFinishedMode.showCompletionDialog
         : WhenFinishedMode.closeWindow;
     _themePref = widget.initialPrefs.theme;
     _langPref = widget.initialPrefs.language;
-    if (widget.initialItem != null) {
+    if (_standbyMode) {
+      // Static view while hidden so idle CPU stays at ~0%.
+      _item = null;
+      _loading = false;
+    } else if (widget.initialItem != null) {
       _item = widget.initialItem;
       _loading = false;
+      _firstDataLogged = true;
     }
     if (widget.initialSettings != null) {
       final s = widget.initialSettings!;
@@ -322,13 +491,35 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
       windowManager.addListener(this);
       unawaited(windowManager.setPreventClose(true));
     }
-    unawaited(_connectDaemon());
+    // Load local prefs and connect to daemon in parallel after runApp().
+    unawaited(Future.wait<void>(<Future<void>>[
+      _loadLocalPrefsAsync(),
+      _connectDaemon(),
+    ]));
+  }
+
+  Future<void> _loadLocalPrefsAsync() async {
+    try {
+      final prefs = await LocalUiPrefs.load();
+      if (!mounted) return;
+      final themeUnset = widget.initialPrefs.theme == 'system';
+      final langUnset = widget.initialPrefs.language == 'en';
+      setState(() {
+        _whenFinishedMode = prefs.showCompletionDialog
+            ? WhenFinishedMode.showCompletionDialog
+            : WhenFinishedMode.closeWindow;
+        if (themeUnset && prefs.theme.isNotEmpty) _themePref = prefs.theme;
+        if (langUnset && prefs.language.isNotEmpty) _langPref = prefs.language;
+      });
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _autoCloseTimer?.cancel();
     _focusReleaseTimer?.cancel();
+    _standbyIdleTimer?.cancel();
+    _standbyUnreachableTimer?.cancel();
     if (!kIsWeb && Platform.isWindows) {
       windowManager.removeListener(this);
     }
@@ -344,13 +535,71 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     unawaited(_closeSelf());
   }
 
+  void _armStandbyTimers() {
+    if (!_standbyMode) return;
+    _standbyIdleTimer?.cancel();
+    _standbyIdleTimer = Timer(_kStandbyIdleTimeout, () {
+      if (mounted && _standbyMode) {
+        unawaited(_closeSelf(notifyMainClosed: false));
+      }
+    });
+  }
+
+  void _armStandbyUnreachableTimer() {
+    if (!_standbyMode || _standbyUnreachableTimer != null) return;
+    _standbyUnreachableTimer = Timer(_kStandbyUnreachableTimeout, () {
+      if (mounted && _standbyMode) {
+        unawaited(_closeSelf(notifyMainClosed: false));
+      }
+    });
+  }
+
+  void _cancelStandbyUnreachableTimer() {
+    _standbyUnreachableTimer?.cancel();
+    _standbyUnreachableTimer = null;
+  }
+
+  Future<void> _announceStandbyReady() async {
+    final api = _api;
+    if (!_standbyMode || api == null) return;
+    try {
+      await widget.windowReady;
+    } catch (_) {}
+    if (!mounted || !_standbyMode) return;
+    try {
+      await api.sendUiCommand(target: 'main', cmd: 'standby_ready:$pid');
+    } catch (_) {}
+  }
+
   Future<void> _connectDaemon() async {
-    final client = widget.initialClient ?? await _readDaemonClientReadOnly();
+    ApiClient? client = widget.initialClient;
+    if (client == null) {
+      if (_standbyMode) {
+        _armStandbyTimers();
+        _armStandbyUnreachableTimer();
+        // Retry briefly in case standby was launched while daemon was starting.
+        for (var attempt = 0; attempt < 20 && mounted && _standbyMode; attempt++) {
+          client = await _readDaemonClientReadOnly();
+          if (client != null) break;
+          await Future<void>.delayed(const Duration(seconds: 3));
+        }
+      } else {
+        client = await _readDaemonClientReadOnly();
+      }
+    }
+    TimelineTrace.log('progress_child', _downloadId, 'daemon_json_read', <String, Object?>{
+      'connected': client != null,
+      if (_standbyMode) 'standby': true,
+    });
     if (!mounted) {
       client?.close();
       return;
     }
     if (client == null) {
+      if (_standbyMode) {
+        unawaited(_closeSelf(notifyMainClosed: false));
+        return;
+      }
       setState(() {
         _loading = false;
         _daemonUnreachable = true;
@@ -358,35 +607,64 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
       return;
     }
     _api = client;
+    _cancelStandbyUnreachableTimer();
+
+    // Open WebSocket immediately in parallel with HTTP fetches.
+    final events = EventsService(port: client.port, token: client.token);
+    _events = events;
+    _eventSub = events.events.listen(_handleEvent);
+    _wsStateSub = events.connectionState.listen((wsState) {
+      if (!mounted) return;
+      if (wsState == EventsConnectionState.connected) {
+        _cancelStandbyUnreachableTimer();
+        TimelineTrace.log('progress_child', _downloadId, 'ws_connected', <String, Object?>{
+          if (_standbyMode) 'standby': true,
+        });
+        if (_standbyMode) {
+          unawaited(_announceStandbyReady());
+        } else if (_daemonUnreachable) {
+          setState(() => _daemonUnreachable = false);
+        }
+      } else if (wsState == EventsConnectionState.disconnected) {
+        if (_standbyMode) {
+          _armStandbyUnreachableTimer();
+        } else if (_item == null) {
+          setState(() => _daemonUnreachable = true);
+        }
+      }
+    });
+    events.connect();
+
+    if (_standbyMode) {
+      _armStandbyTimers();
+      return;
+    }
 
     // Inform main window of our PID so double-clicks focus us instead of duplicating.
     unawaited(
       client
           .sendUiCommand(
             target: 'main',
-            cmd: 'progress_opened:${widget.downloadId}:$pid',
+            cmd: 'progress_opened:$_downloadId:$pid',
           )
           .catchError((_) {}),
     );
 
+    await _fetchDownloadSnapshot(client, _downloadId);
+  }
+
+  Future<void> _fetchDownloadSnapshot(ApiClient client, String downloadId) async {
     try {
-      DownloadItem item;
-      AppSettings settings;
-      if (widget.initialItem != null && widget.initialSettings != null) {
-        item = widget.initialItem!;
-        settings = widget.initialSettings!;
-      } else {
-        final results = await Future.wait<dynamic>(<Future<dynamic>>[
-          client.getDownload(widget.downloadId),
-          client.getSettings().catchError((_) => const AppSettings()),
-        ]);
-        item = results[0] as DownloadItem;
-        settings = results[1] as AppSettings;
-      }
-      if (!mounted) return;
+      final results = await Future.wait<dynamic>(<Future<dynamic>>[
+        client.getDownload(downloadId),
+        client.getSettings().catchError((_) => const AppSettings()),
+      ]);
+      final item = results[0] as DownloadItem;
+      final settings = results[1] as AppSettings;
+      if (!mounted || _downloadId != downloadId) return;
       if (shouldAbortProgressWindowOnStartup(
         item,
-        autoOpened: widget.autoOpened,
+        autoOpened: _autoOpened,
       )) {
         unawaited(_closeSelf());
         return;
@@ -401,33 +679,126 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         if (settings.theme.isNotEmpty) _themePref = settings.theme;
         if (settings.language.isNotEmpty) _langPref = settings.language;
       });
+      if (!_firstDataLogged) {
+        _firstDataLogged = true;
+        TimelineTrace.log('progress_child', _downloadId, 'first_data_rendered', <String, Object?>{
+          'source': 'http_snapshot',
+        });
+      }
       _syncWindowTitle(item);
       if (item.isCompleted) {
         _handleCompletionTransition(item);
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _downloadId != downloadId) return;
       final ok = await client.health();
-      if (!mounted) return;
+      if (!mounted || _downloadId != downloadId) return;
       setState(() {
+        _item = null;
         _loading = false;
         _daemonUnreachable = !ok;
       });
     }
+  }
 
-    final events = EventsService(port: client.port, token: client.token);
-    _events = events;
-    _eventSub = events.events.listen(_handleEvent);
-    _wsStateSub = events.connectionState.listen((wsState) {
-      if (!mounted) return;
-      if (wsState == EventsConnectionState.disconnected && _item == null) {
-        setState(() => _daemonUnreachable = true);
-      } else if (wsState == EventsConnectionState.connected &&
-          _daemonUnreachable) {
-        setState(() => _daemonUnreachable = false);
-      }
+  Future<void> _adoptFromStandby(Map<String, dynamic> payload) async {
+    if (!_standbyMode || !mounted) return;
+    final id = (payload['id'] ?? '').toString().trim();
+    if (id.isEmpty) return;
+
+    _standbyIdleTimer?.cancel();
+    _standbyIdleTimer = null;
+    _cancelStandbyUnreachableTimer();
+
+    final slot = (payload['slot'] as num?)?.toInt() ?? 0;
+    final auto = payload['auto'] == true;
+    final name = (payload['name'] ?? '').toString();
+    final urlHost = (payload['urlHost'] ?? '').toString();
+    final size = (payload['size'] as num?)?.toInt() ?? -1;
+    final save = (payload['save'] ?? '').toString();
+    final theme = (payload['theme'] ?? '').toString();
+    final lang = (payload['lang'] ?? '').toString();
+
+    final placeholder = buildInitialProgressItem(
+      downloadId: id,
+      name: name,
+      urlHost: urlHost,
+      size: size,
+      saveFolder: save,
+    );
+
+    _standbyMode = false;
+    _downloadId = id;
+    _cascadeSlot = slot < 0 ? 0 : slot;
+    _autoOpened = auto;
+    _openedAt = DateTime.now();
+    _completedAt = null;
+    _didRunFinishActions = false;
+    _segments = const <SegmentInfo>[];
+    _firstDataLogged = placeholder != null;
+
+    setState(() {
+      _item = placeholder;
+      _loading = placeholder == null;
+      _daemonUnreachable = false;
+      if (theme.isNotEmpty) _themePref = theme;
+      if (lang.isNotEmpty) _langPref = lang;
     });
-    events.connect();
+    _syncWindowTitle(placeholder);
+
+    final api = _api;
+    if (api != null) {
+      unawaited(
+        api
+            .sendUiCommand(
+              target: 'main',
+              cmd: 'progress_opened:$_downloadId:$pid',
+            )
+            .catchError((_) {}),
+      );
+      unawaited(_fetchDownloadSnapshot(api, _downloadId));
+    }
+
+    if (!kIsWeb && Platform.isWindows) {
+      unawaited(_revealStandbyWindow(_cascadeSlot, id));
+    }
+  }
+
+  Future<void> _revealStandbyWindow(int slot, String id) async {
+    try {
+      await widget.windowReady;
+      await windowManager.setSkipTaskbar(false);
+      await windowManager.center();
+      if (slot > 0) {
+        try {
+          final pos = await windowManager.getPosition();
+          final offset = slot * kProgressCascadeStep;
+          await windowManager.setPosition(
+            Offset(pos.dx + offset, pos.dy + offset),
+          );
+        } catch (_) {}
+      }
+      try {
+        await WidgetsBinding.instance.endOfFrame;
+      } catch (_) {}
+      await windowManager.setAlwaysOnTop(true);
+      await windowManager.show();
+      await windowManager.focus();
+      TimelineTrace.log('progress_child', id, 'window_shown', <String, Object?>{
+        'standby': true,
+      });
+      if (_firstDataLogged) {
+        TimelineTrace.log('progress_child', id, 'first_data_rendered', <String, Object?>{
+          'source': 'standby_payload',
+        });
+      }
+      _focusReleaseTimer?.cancel();
+      _focusReleaseTimer = Timer(const Duration(milliseconds: 600), () async {
+        try {
+          await windowManager.setAlwaysOnTop(false);
+        } catch (_) {}
+      });
+    } catch (_) {}
   }
 
   /// Reads `daemon.json` and verifies `/api/v1/health` WITHOUT ever spawning
@@ -445,15 +816,37 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         if (target.isEmpty) target = (m['target'] ?? '').toString();
         if (cmd.isEmpty) cmd = (m['cmd'] ?? '').toString();
       }
-      if (target == 'progress:${widget.downloadId}' && cmd == 'focus') {
+      if (_standbyMode) {
+        if (target == 'progress-standby' ||
+            target == 'progress-standby:$pid') {
+          if (cmd == 'exit') {
+            unawaited(_closeSelf(notifyMainClosed: false));
+          } else if (cmd == 'standby_ping') {
+            unawaited(_announceStandbyReady());
+          } else if (cmd.startsWith('{')) {
+            try {
+              final decoded = jsonDecode(cmd);
+              if (decoded is Map<String, dynamic> &&
+                  decoded['cmd'] == 'show') {
+                unawaited(_adoptFromStandby(decoded));
+              }
+            } catch (_) {}
+          }
+        }
+        return;
+      }
+      if (target == 'progress:$_downloadId' && cmd == 'focus') {
         unawaited(_bringToFrontOnce());
       }
       return;
     }
 
+    // Ignore all download traffic while sleeping in standby mode.
+    if (_standbyMode || _downloadId.isEmpty) return;
+
     if (event.type == 'progress' && event.data is Map<String, dynamic>) {
       final prog = ProgressEvent.fromJson(event.data as Map<String, dynamic>);
-      if (prog.id != widget.downloadId) return;
+      if (prog.id != _downloadId) return;
       final prev = _item;
       if (prev == null) return;
       final next = prev.copyWith(
@@ -482,7 +875,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     if ((event.type == 'state' || event.type == 'added') &&
         event.data is Map<String, dynamic>) {
       final item = DownloadItem.fromJson(event.data as Map<String, dynamic>);
-      if (item.id != widget.downloadId) return;
+      if (item.id != _downloadId) return;
       final prev = _item;
       final merged = item.copyWith(
         stage: item.isDownloading
@@ -495,6 +888,12 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         _loading = false;
         _daemonUnreachable = false;
       });
+      if (!_firstDataLogged) {
+        _firstDataLogged = true;
+        TimelineTrace.log('progress_child', _downloadId, 'first_data_rendered', <String, Object?>{
+          'source': 'ws_state',
+        });
+      }
       _syncWindowTitle(merged);
       if (merged.isCancelled) {
         unawaited(_closeSelf());
@@ -508,7 +907,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
 
     if (event.type == 'removed' && event.data is Map<String, dynamic>) {
       final id = ((event.data as Map<String, dynamic>)['id'] ?? '').toString();
-      if (id == widget.downloadId) {
+      if (id == _downloadId) {
         unawaited(_closeSelf());
       }
     }
@@ -556,19 +955,30 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     } catch (_) {}
   }
 
-  Future<void> _closeSelf() async {
+  Future<void> _closeSelf({bool notifyMainClosed = true}) async {
     if (_closing) return;
     _closing = true;
     _autoCloseTimer?.cancel();
+    _standbyIdleTimer?.cancel();
+    _standbyUnreachableTimer?.cancel();
     final api = _api;
     if (api != null) {
       try {
-        await api
-            .sendUiCommand(
-              target: 'main',
-              cmd: 'progress_closed:${widget.downloadId}',
-            )
-            .timeout(const Duration(milliseconds: 400));
+        if (notifyMainClosed && _downloadId.isNotEmpty) {
+          await api
+              .sendUiCommand(
+                target: 'main',
+                cmd: 'progress_closed:$_downloadId',
+              )
+              .timeout(const Duration(milliseconds: 400));
+        } else if (_standbyMode) {
+          await api
+              .sendUiCommand(
+                target: 'main',
+                cmd: 'standby_closed:$pid',
+              )
+              .timeout(const Duration(milliseconds: 250));
+        }
       } catch (_) {}
     }
     if (!kIsWeb && Platform.isWindows) {

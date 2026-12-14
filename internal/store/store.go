@@ -573,8 +573,25 @@ func (s *Store) ListDownloads(filter DownloadFilter) ([]DownloadRecord, error) {
 		args    []any
 	)
 	if filter.Status != "" {
-		clauses = append(clauses, "status = ?")
-		args = append(args, filter.Status)
+		rawStatuses := strings.Split(filter.Status, ",")
+		valid := make([]string, 0, len(rawStatuses))
+		for _, s := range rawStatuses {
+			s = strings.TrimSpace(s)
+			if s != "" {
+				valid = append(valid, s)
+			}
+		}
+		if len(valid) == 1 {
+			clauses = append(clauses, "status = ?")
+			args = append(args, valid[0])
+		} else if len(valid) > 1 {
+			placeholders := strings.Repeat("?,", len(valid))
+			placeholders = placeholders[:len(placeholders)-1]
+			clauses = append(clauses, "status IN ("+placeholders+")")
+			for _, s := range valid {
+				args = append(args, s)
+			}
+		}
 	}
 	if filter.Category != "" {
 		clauses = append(clauses, "category = ?")

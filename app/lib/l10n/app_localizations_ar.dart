@@ -1418,6 +1418,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get optShowCompletionDialog => 'إظهار نافذة الاكتمال';
 
   @override
+  String get optKeepProgressStandby => 'إبقاء نافذة التقدم جاهزة للعرض الفوري';
+
+  @override
   String get optMaxProgressWindows => 'الحد الأقصى لنوافذ التقدم في وقت واحد';
 
   @override

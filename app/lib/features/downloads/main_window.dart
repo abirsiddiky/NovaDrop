@@ -22,6 +22,7 @@ import '../../core/demo_data.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
 import '../../core/theme.dart';
+import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
 import '../../l10n/app_localizations.dart';
 import '../add_url/add_url_dialog.dart';
@@ -71,8 +72,8 @@ class _MainWindowState extends ConsumerState<MainWindow>
   bool _draggingOver = false;
   StreamSubscription<CaptureRequest>? _captureSub;
   StreamSubscription<VideoDetectedEvent>? _videoSub;
-  StreamSubscription<String>? _autoProgressSub;
   StreamSubscription<({String target, String cmd})>? _uiCommandSub;
+  ProviderSubscription<bool>? _standbyPrefSub;
   final ProgressWindowLauncher _progressLauncher = ProgressWindowLauncher();
   NovaTrayController? _tray;
   bool _captureDialogOpen = false;
@@ -88,18 +89,51 @@ class _MainWindowState extends ConsumerState<MainWindow>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    TimelineTrace.startLagMonitor('main_ui');
     unawaited(_loadPrefs());
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    // Start daemon connection & event subscriptions on the very first microtask
+    // rather than waiting for post-frame, cutting cold --capture startup latency.
+    unawaited(Future<void>.microtask(() {
+      if (!mounted) return;
       if (!kDemoMode) {
         unawaited(ref.read(daemonServiceProvider.notifier).initialize());
       }
       final notifier = ref.read(downloadsProvider.notifier);
       notifier.onAutoOpenCompleted = _openFile;
+      notifier.onAutoProgress = _handleAutoProgressItem;
       _captureSub = notifier.captureRequests.listen(_enqueueCapture);
       _videoSub = notifier.videoDetected.listen(_handleVideoDetected);
-      _autoProgressSub = notifier.autoProgressIds.listen(_handleAutoProgress);
       _uiCommandSub = notifier.uiCommands.listen(_handleUiCommand);
+      _standbyPrefSub = ref.listenManual<bool>(
+        downloadsProvider.select((s) => s.settings.keepProgressStandby),
+        (prev, next) {
+          if (kDemoMode || kIsWeb || !Platform.isWindows) return;
+          final api = ref.read(daemonServiceProvider).api;
+          if (!next) {
+            _progressLauncher.disposeStandby(api);
+          } else {
+            _progressLauncher.scheduleStandby(
+              enabled: true,
+              delay: const Duration(seconds: 2),
+              api: api,
+            );
+          }
+        },
+      );
+      if (!kDemoMode && !kIsWeb && Platform.isWindows) {
+        final keepStandby =
+            ref.read(downloadsProvider).settings.keepProgressStandby;
+        _progressLauncher.scheduleStandby(
+          enabled: keepStandby,
+          delay: const Duration(seconds: 3),
+          api: ref.read(daemonServiceProvider).api,
+        );
+      }
+    }));
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _initTray();
       unawaited(_maybeShowFirstRunLanguagePicker());
       if (widget.initialVideoRequestId != null &&
@@ -283,6 +317,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
   }
 
   Future<void> _exitApp() async {
+    _progressLauncher.disposeStandby(ref.read(daemonServiceProvider).api);
     final keepDaemon = ref.read(downloadsProvider).settings.keepDaemonRunning;
     if (!keepDaemon) {
       try {
@@ -335,6 +370,16 @@ class _MainWindowState extends ConsumerState<MainWindow>
     if (!mounted) {
       _captureDialogOpen = false;
       return;
+    }
+    TimelineTrace.log('main_ui', req.captureId, 'capture_dialog_shown');
+    if (!kDemoMode && !kIsWeb && Platform.isWindows) {
+      final keepStandby =
+          ref.read(downloadsProvider).settings.keepProgressStandby;
+      _progressLauncher.scheduleStandby(
+        enabled: keepStandby,
+        delay: Duration.zero,
+        api: ref.read(daemonServiceProvider).api,
+      );
     }
     await showNovaDialog<bool>(
       context: context,
@@ -453,18 +498,23 @@ class _MainWindowState extends ConsumerState<MainWindow>
     WidgetsBinding.instance.removeObserver(this);
     _captureSub?.cancel();
     _videoSub?.cancel();
-    _autoProgressSub?.cancel();
     _uiCommandSub?.cancel();
+    _standbyPrefSub?.close();
+    try {
+      _progressLauncher.disposeStandby(ref.read(daemonServiceProvider).api);
+    } catch (_) {
+      _progressLauncher.disposeStandby(null);
+    }
     _tray?.dispose();
     super.dispose();
   }
 
-  void _handleAutoProgress(String downloadId) {
+  void _handleAutoProgressItem(DownloadItem item) {
     if (kDemoMode || kIsWeb || !Platform.isWindows) return;
+    final downloadId = item.id;
     bool isStillActive() {
-      final item = ref.read(downloadsProvider).byId[downloadId];
-      if (item == null) return false;
-      return !item.isCompleted && !item.isCancelled;
+      final current = ref.read(downloadsProvider).byId[downloadId] ?? item;
+      return !current.isCompleted && !current.isCancelled;
     }
 
     if (!isStillActive()) return;
@@ -477,6 +527,10 @@ class _MainWindowState extends ConsumerState<MainWindow>
         enabled: settings.showProgressWindow,
         maxWindows: settings.maxProgressWindows,
         shouldStillOpen: isStillActive,
+        initialItem: item,
+        theme: settings.theme,
+        language: settings.language,
+        keepStandby: settings.keepProgressStandby,
       ),
     );
   }
@@ -559,6 +613,10 @@ class _MainWindowState extends ConsumerState<MainWindow>
         api: ref.read(daemonServiceProvider).api,
         enabled: true,
         maxWindows: settings.maxProgressWindows,
+        initialItem: item,
+        theme: settings.theme,
+        language: settings.language,
+        keepStandby: settings.keepProgressStandby,
       );
       return;
     }

@@ -536,4 +536,134 @@ void main() {
       isFalse,
     );
   });
+
+  test('safeUrlHost strips query strings, tokens, userinfo, and paths', () {
+    expect(
+      safeUrlHost('https://user:secret@cdn.example.com:8443/path/file.iso?token=abc123&sig=xyz'),
+      'https://cdn.example.com:8443',
+    );
+    expect(
+      safeUrlHost('http://127.0.0.1:18080/file/300?auth=topsecret'),
+      'http://127.0.0.1:18080',
+    );
+    expect(safeUrlHost(''), '');
+  });
+
+  test('ProgressLaunchArgs parses direct --progress and --progress-standby', () {
+    final direct = ProgressLaunchArgs.parse(<String>[
+      '--progress',
+      'dl-42',
+      '--cascade',
+      '2',
+      '--auto',
+      '--name',
+      'linuxmint.iso',
+      '--url-host',
+      'https://pub.linuxmint.io',
+      '--size',
+      '3090000000',
+      '--save',
+      r'C:\Users\Test\Downloads',
+      '--theme',
+      'dark',
+      '--lang',
+      'en',
+    ]);
+    expect(direct.standbyMode, isFalse);
+    expect(direct.isProgressOrStandby, isTrue);
+    expect(direct.downloadId, 'dl-42');
+    expect(direct.cascadeSlot, 2);
+    expect(direct.autoOpened, isTrue);
+    expect(direct.name, 'linuxmint.iso');
+    expect(direct.urlHost, 'https://pub.linuxmint.io');
+    expect(direct.size, 3090000000);
+    expect(direct.saveFolder, r'C:\Users\Test\Downloads');
+    expect(direct.theme, 'dark');
+    expect(direct.lang, 'en');
+
+    final standby = ProgressLaunchArgs.parse(<String>['--progress-standby']);
+    expect(standby.standbyMode, isTrue);
+    expect(standby.isProgressOrStandby, isTrue);
+    expect(standby.downloadId, '');
+  });
+
+  test('ProgressWindowLauncher wakes ready standby via ui_command and strips secrets on direct spawn', () async {
+    final spawned = <List<String>>[];
+    final commands = <Map<String, dynamic>>[];
+    final mockApi = ApiClient(
+      port: 12345,
+      token: 'tok',
+      httpClient: MockClient((req) async {
+        if (req.url.path == '/api/v1/ui/command') {
+          commands.add(jsonDecode(req.body) as Map<String, dynamic>);
+        }
+        return http.Response('{}', 200);
+      }),
+    );
+
+    final launcher = ProgressWindowLauncher(
+      executablePath: r'C:\NovaDrop\novadrop_ui.exe',
+      spawner: (exe, args) async {
+        spawned.add(args);
+        return 7000 + spawned.length;
+      },
+      livePidsResolver: (_) async => <int>{9999, 7001, 7002},
+    );
+
+    // Register ready standby PID 9999.
+    launcher.handleMainUiCommand('standby_ready:9999');
+    expect(launcher.readyStandbyPid, 9999);
+
+    final secretItem = _sampleItem(
+      id: 'dl-secret',
+      fileName: 'release.iso',
+      url: 'https://cdn.example.com/private/release.iso?token=SUPERSECRET',
+    );
+
+    final openedViaStandby = await launcher.openForDownload(
+      'dl-secret',
+      auto: true,
+      api: mockApi,
+      enabled: true,
+      maxWindows: 3,
+      initialItem: secretItem,
+      theme: 'dark',
+      language: 'en',
+      keepStandby: false,
+    );
+    expect(openedViaStandby, isTrue);
+    expect(spawned, isEmpty);
+    expect(commands.length, 1);
+    expect(commands.first['target'], 'progress-standby:9999');
+    final showPayload = jsonDecode(commands.first['cmd'] as String) as Map<String, dynamic>;
+    expect(showPayload['cmd'], 'show');
+    expect(showPayload['id'], 'dl-secret');
+    expect(showPayload['name'], 'release.iso');
+    expect(showPayload['urlHost'], 'https://cdn.example.com');
+    expect(commands.first['cmd'].toString(), isNot(contains('SUPERSECRET')));
+    launcher.handleMainUiCommand('progress_opened:dl-secret:9999');
+
+    // Second open falls back to direct spawn with safe CLI args (no query/token).
+    final openedDirect = await launcher.openForDownload(
+      'dl-direct',
+      auto: true,
+      api: mockApi,
+      enabled: true,
+      maxWindows: 3,
+      initialItem: _sampleItem(
+        id: 'dl-direct',
+        fileName: 'archive.zip',
+        url: 'https://cdn.example.com/a.zip?sig=TOPSECRET',
+      ),
+      theme: 'light',
+      language: 'en',
+      keepStandby: false,
+    );
+    expect(openedDirect, isTrue);
+    expect(spawned.length, 1);
+    final args = spawned.first;
+    expect(args, containsAll(<String>['--progress', 'dl-direct', '--name', 'archive.zip', '--url-host', 'https://cdn.example.com']));
+    expect(args.join(' '), isNot(contains('TOPSECRET')));
+    launcher.disposeStandby(mockApi);
+  });
 }

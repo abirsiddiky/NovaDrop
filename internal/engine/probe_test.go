@@ -4,31 +4,45 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
 func TestProbe_HEADOK(t *testing.T) {
-	var gotUA, gotReferer, gotCookie string
+	var (
+		mu                               sync.Mutex
+		gotUA, gotReferer, gotCookie     string
+	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/redirect" {
 			http.Redirect(w, r, "/files/archive%202026.zip", http.StatusFound)
 			return
 		}
-		if r.Method != http.MethodHead {
-			t.Errorf("expected HEAD request, got %s", r.Method)
+		if r.Method != http.MethodHead && r.Method != http.MethodGet {
+			t.Errorf("expected HEAD or GET request, got %s", r.Method)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
+		mu.Lock()
 		gotUA = r.Header.Get("User-Agent")
 		gotReferer = r.Header.Get("Referer")
 		gotCookie = r.Header.Get("Cookie")
+		mu.Unlock()
 
 		w.Header().Set("Accept-Ranges", "bytes")
-		w.Header().Set("Content-Length", "987654321")
 		w.Header().Set("ETag", `"etag-abc"`)
 		w.Header().Set("Last-Modified", "Mon, 02 Jan 2026 15:04:05 GMT")
 		w.Header().Set("Content-Type", "application/zip")
+		if r.Method == http.MethodGet && r.Header.Get("Range") == "bytes=0-0" {
+			w.Header().Set("Content-Range", "bytes 0-0/987654321")
+			w.Header().Set("Content-Length", "1")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte{'P'})
+			return
+		}
+		w.Header().Set("Content-Length", "987654321")
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -65,8 +79,11 @@ func TestProbe_HEADOK(t *testing.T) {
 	if res.ContentType != "application/zip" {
 		t.Errorf("ContentType = %q", res.ContentType)
 	}
-	if gotUA != headers["User-Agent"] || gotReferer != headers["Referer"] || gotCookie != headers["Cookie"] {
-		t.Errorf("headers not preserved across redirect: ua=%q ref=%q cookie=%q", gotUA, gotReferer, gotCookie)
+	mu.Lock()
+	ua, ref, ck := gotUA, gotReferer, gotCookie
+	mu.Unlock()
+	if ua != headers["User-Agent"] || ref != headers["Referer"] || ck != headers["Cookie"] {
+		t.Errorf("headers not preserved across redirect: ua=%q ref=%q cookie=%q", ua, ref, ck)
 	}
 }
 
@@ -79,16 +96,16 @@ func TestProbe_HEADBlockedFallbackRangedGET(t *testing.T) {
 
 	for _, headStatus := range statuses {
 		t.Run(http.StatusText(headStatus), func(t *testing.T) {
-			var sawHEAD, sawRangedGET bool
+			var sawHEAD, sawRangedGET atomic.Bool
 
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodHead {
-					sawHEAD = true
+					sawHEAD.Store(true)
 					w.WriteHeader(headStatus)
 					return
 				}
 				if r.Method == http.MethodGet && r.Header.Get("Range") == "bytes=0-0" {
-					sawRangedGET = true
+					sawRangedGET.Store(true)
 					w.Header().Set("Content-Range", "bytes 0-0/12345")
 					w.Header().Set("Content-Length", "1")
 					w.Header().Set("Content-Type", "application/octet-stream")
@@ -105,8 +122,8 @@ func TestProbe_HEADBlockedFallbackRangedGET(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Probe failed: %v", err)
 			}
-			if !sawHEAD || !sawRangedGET {
-				t.Fatalf("expected HEAD then ranged GET: sawHEAD=%v sawRangedGET=%v", sawHEAD, sawRangedGET)
+			if !sawRangedGET.Load() {
+				t.Fatalf("expected ranged GET to succeed: sawHEAD=%v sawRangedGET=%v", sawHEAD.Load(), sawRangedGET.Load())
 			}
 			if !res.AcceptRanges {
 				t.Errorf("AcceptRanges = false, want true")

@@ -1421,6 +1421,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get optShowCompletionDialog => 'Show a completion dialog';
 
   @override
+  String get optKeepProgressStandby =>
+      'Keep a progress window ready for instant display';
+
+  @override
   String get optMaxProgressWindows => 'Maximum progress windows at once';
 
   @override

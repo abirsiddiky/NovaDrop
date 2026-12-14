@@ -49,9 +49,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   bool start_minimized = false;
   bool is_progress_window = false;
+  bool is_progress_standby = false;
   for (const auto& arg : command_line_arguments) {
     if (arg == "--minimized") {
       start_minimized = true;
+    } else if (arg == "--progress-standby") {
+      is_progress_window = true;
+      is_progress_standby = true;
     } else if (arg == "--progress" ||
                arg.rfind("--progress=", 0) == 0) {
       is_progress_window = true;
@@ -100,13 +104,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project, bring_to_front_msg,
-                       is_progress_window ? false : start_minimized,
-                       is_progress_window);
+  FlutterWindow window(
+      project, bring_to_front_msg,
+      (is_progress_window || is_progress_standby) ? true : start_minimized,
+      is_progress_window);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size = is_progress_window
                                ? Win32Window::Size(584, 696)
-                               : Win32Window::Size(1120, 680);
+                               : Win32Window::Size(1180, 720);
   if (!window.Create(L"NovaDrop", origin, size)) {
     if (single_instance_mutex != nullptr) {
       ::CloseHandle(single_instance_mutex);

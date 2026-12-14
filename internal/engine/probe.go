@@ -6,18 +6,19 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
 	"time"
+
+	"novadrop/internal/trace"
 )
 
 const (
 	probeTimeout      = 15 * time.Second
-	probeHEADTimeout  = 4 * time.Second
+	probeHEADTimeout  = 5 * time.Second
 	probeMaxRedirects = 10
 	defaultFileName   = "download.bin"
 )
@@ -33,11 +34,14 @@ type ProbeResult struct {
 	ETag                       string
 	LastModified               string
 	ContentType                string
+	Method                     string
 }
 
-// Probe inspects rawURL using HEAD (following up to 10 redirects) and falls
-// back to a ranged GET (bytes=0-0) if HEAD fails or returns 403, 405, or 501.
-// The entire probe is bounded by a 15-second timeout through ctx.
+var defaultProbeTransport = NewSharedTransport(http.ProxyFromEnvironment, 16, true)
+
+// Probe inspects rawURL by racing HEAD (5 s timeout) and a ranged GET
+// (Range: bytes=0-0, 15 s overall timeout) CONCURRENTLY, returning the first
+// valid result and cancelling the loser immediately via context.
 func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[string]string) (*ProbeResult, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return nil, errors.New("probe: empty URL")
@@ -45,20 +49,63 @@ func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+	probeCtx = trace.WithHTTPTrace(probeCtx, "daemon", traceIDFromContext(ctx))
 
 	httpClient := newProbeClient(client, headers)
 
-	headCtx, headCancel := context.WithTimeout(probeCtx, probeHEADTimeout)
-	res, shouldFallback, err := probeHEAD(headCtx, httpClient, rawURL, headers)
-	headCancel()
-	if err == nil {
-		return res, nil
+	raceCtx, raceCancel := context.WithCancel(probeCtx)
+	defer raceCancel()
+
+	type probeOutcome struct {
+		res            *ProbeResult
+		err            error
+		isHEAD         bool
+		shouldFallback bool
 	}
-	if !shouldFallback || probeCtx.Err() != nil {
-		return nil, err
+	results := make(chan probeOutcome, 2)
+
+	// Run HEAD (bounded by 5 s) and ranged GET concurrently.
+	go func() {
+		headCtx, headCancel := context.WithTimeout(raceCtx, probeHEADTimeout)
+		defer headCancel()
+		res, fallback, err := probeHEAD(headCtx, httpClient, rawURL, headers)
+		results <- probeOutcome{res: res, err: err, isHEAD: true, shouldFallback: fallback}
+	}()
+
+	go func() {
+		res, err := probeRangedGET(raceCtx, httpClient, rawURL, headers)
+		results <- probeOutcome{res: res, err: err, isHEAD: false}
+	}()
+
+	var headErr, getErr error
+	for i := 0; i < 2; i++ {
+		out := <-results
+		if out.err == nil && out.res != nil {
+			raceCancel()
+			// Briefly wait for the cancelled loser goroutine to close its socket
+			// so strict single-connection servers don't see an overlapping probe
+			// connection when the downloader immediately starts its first GET.
+			if i == 0 {
+				select {
+				case <-results:
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			return out.res, nil
+		}
+		if out.isHEAD {
+			headErr = out.err
+		} else {
+			getErr = out.err
+		}
 	}
 
-	return probeRangedGET(probeCtx, httpClient, rawURL, headers)
+	// Both failed: prefer a specific non-cancellation error, formatted honestly.
+	chosen := getErr
+	if chosen == nil || errors.Is(chosen, context.Canceled) {
+		chosen = headErr
+	}
+	return nil, formatProbeNetworkError(chosen)
 }
 
 func newProbeClient(base *http.Client, headers map[string]string) *http.Client {
@@ -67,13 +114,7 @@ func newProbeClient(base *http.Client, headers map[string]string) *http.Client {
 		c = *base
 	} else {
 		c = http.Client{
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-				DisableCompression:    true,
-				TLSHandshakeTimeout:   15 * time.Second,
-				ResponseHeaderTimeout: 15 * time.Second,
-			},
+			Transport: defaultProbeTransport,
 		}
 	}
 
@@ -157,6 +198,7 @@ func probeHEAD(ctx context.Context, client *http.Client, rawURL string, headers 
 		ETag:                       resp.Header.Get("ETag"),
 		LastModified:               resp.Header.Get("Last-Modified"),
 		ContentType:                resp.Header.Get("Content-Type"),
+		Method:                     "HEAD",
 	}, false, nil
 }
 
@@ -217,7 +259,25 @@ func probeRangedGET(ctx context.Context, client *http.Client, rawURL string, hea
 		ETag:                       resp.Header.Get("ETag"),
 		LastModified:               resp.Header.Get("Last-Modified"),
 		ContentType:                resp.Header.Get("Content-Type"),
+		Method:                     "GET",
 	}, nil
+}
+
+type probeTraceIDKey struct{}
+
+// WithProbeTraceID attaches an ID to ctx for opt-in httptrace timeline logging.
+func WithProbeTraceID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, probeTraceIDKey{}, id)
+}
+
+func traceIDFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(probeTraceIDKey{}).(string); ok {
+		return v
+	}
+	return ""
 }
 
 func parseContentLength(raw string) int64 {

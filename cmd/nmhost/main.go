@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"novadrop/internal/trace"
 )
 
 // version is injected at build time via -ldflags "-X main.version=...".
@@ -31,8 +33,9 @@ type inboundMessage struct {
 	Mime       string            `json:"mime,omitempty"`
 	Referer    string            `json:"referer,omitempty"`
 	Cookies    string            `json:"cookies,omitempty"`
-	Links      []inboundLink     `json:"links,omitempty"`
-	StartNow   bool              `json:"startNow,omitempty"`
+	Links                []inboundLink     `json:"links,omitempty"`
+	StartNow             bool              `json:"startNow,omitempty"`
+	ExtDownloadCreatedMs int64             `json:"extDownloadCreatedMs,omitempty"`
 }
 
 type inboundLink struct {
@@ -215,6 +218,12 @@ func handleCapture(msg inboundMessage, bridge *daemonBridge) map[string]any {
 		return map[string]any{"ok": false, "error": apiErr, "status": status}
 	}
 	bridge.logger.LogRoute("capture", "/api/v1/capture", status, time.Since(t0), "")
+	if msg.ExtDownloadCreatedMs > 0 {
+		capID, _ := res["captureId"].(string)
+		trace.LogAt(msg.ExtDownloadCreatedMs, "extension", capID, "ext_download_created", map[string]any{
+			"host": trace.SafeHost(msg.URL),
+		})
+	}
 	return map[string]any{
 		"ok":     true,
 		"action": res["action"],

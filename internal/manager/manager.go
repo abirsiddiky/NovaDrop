@@ -3,14 +3,15 @@ package manager
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"novadrop/internal/engine"
 	"novadrop/internal/store"
 	"novadrop/internal/torrentsvc"
+	"novadrop/internal/trace"
 	"novadrop/internal/video"
 )
 
@@ -105,9 +107,10 @@ type activeDownload struct {
 	speedBps      int64
 	etaSeconds    int64
 	downloaded    int64
-	totalSize     int64
-	transitioning string
-	diskStalled   bool
+	totalSize            int64
+	transitioning        string
+	diskStalled          bool
+	firstProgressLogged  bool
 }
 
 // Manager coordinates downloads, queues, scheduling, persistence, bandwidth
@@ -163,11 +166,17 @@ type Manager struct {
 	toolJob          video.ToolInstallJob
 	toolJobCancel    context.CancelFunc
 	progressDirty    map[string]store.ProgressUpdate
-	watchedProgress  map[string]bool
-	watchedSynced    bool
-	probeCache       map[string]cachedProbe
-	probeInflight    map[string]*inflightProbe
-	pendingProbes    map[string]*engine.ProbeResult
+	watchedProgress         map[string]bool
+	watchedSynced           bool
+	openingWindowUntil      map[string]time.Time
+	recentShowProgress      map[string]time.Time
+	probeCache              map[string]cachedProbe
+	probeInflight           map[string]*inflightProbe
+	pendingProbes           map[string]*engine.ProbeResult
+	pendingProbeCancels     map[string]context.CancelFunc
+	sharedTransportProxy    string
+	sharedProbeTransport    *http.Transport
+	sharedDownloadTransport *http.Transport
 }
 
 // New initializes a Manager on top of st, normalizes interrupted downloads on
@@ -252,9 +261,12 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 		videoContexts:           make(map[string]storedVideoContext),
 		progressDirty:           make(map[string]store.ProgressUpdate),
 		watchedProgress:         make(map[string]bool),
+		openingWindowUntil:      make(map[string]time.Time),
+		recentShowProgress:      make(map[string]time.Time),
 		probeCache:              make(map[string]cachedProbe),
 		probeInflight:           make(map[string]*inflightProbe),
 		pendingProbes:           make(map[string]*engine.ProbeResult),
+		pendingProbeCancels:     make(map[string]context.CancelFunc),
 	}
 
 	m.loadExtensionPresence()
@@ -473,7 +485,59 @@ func cloneProbeResult(p *engine.ProbeResult) *engine.ProbeResult {
 	return &cp
 }
 
-// probeCached returns a recently cached probe result for rawURL (within
+// probeCacheKey builds a stable key from the URL and a SHA-256 hash of
+// request headers that can affect the response (Authorization, Cookie,
+// Referer, User-Agent).
+func probeCacheKey(rawURL string, headers map[string]string) string {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return ""
+	}
+	if len(headers) == 0 {
+		return u
+	}
+	keys := make([]string, 0, len(headers))
+	norm := make(map[string]string, len(headers))
+	for k, v := range headers {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if lk == "" || strings.TrimSpace(v) == "" {
+			continue
+		}
+		if lk == "authorization" || lk == "cookie" || lk == "referer" || lk == "user-agent" {
+			norm[lk] = strings.TrimSpace(v)
+			keys = append(keys, lk)
+		}
+	}
+	if len(keys) == 0 {
+		return u
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	for _, k := range keys {
+		h.Write([]byte(k))
+		h.Write([]byte{'='})
+		h.Write([]byte(norm[k]))
+		h.Write([]byte{'\n'})
+	}
+	return u + "|" + hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+func (m *Manager) lookupProbeCache(rawURL string, headers map[string]string) (*engine.ProbeResult, bool) {
+	key := probeCacheKey(rawURL, headers)
+	if key == "" {
+		return nil, false
+	}
+	now := m.nowFunc()
+	m.mu.Lock()
+	entry, ok := m.probeCache[key]
+	m.mu.Unlock()
+	if ok && now.Before(entry.expiresAt) && entry.res != nil {
+		return cloneProbeResult(entry.res), true
+	}
+	return nil, false
+}
+
+// probeCached returns a recently cached probe result for rawURL+headers (within
 // probeCacheTTL) or coalesces with an in-flight probe (such as capture
 // enrichment) so clicking "Start Download" does not repeat a 5-15s HEAD/GET.
 func (m *Manager) probeCached(
@@ -482,7 +546,7 @@ func (m *Manager) probeCached(
 	rawURL string,
 	headers map[string]string,
 ) (*engine.ProbeResult, error) {
-	key := strings.TrimSpace(rawURL)
+	key := probeCacheKey(rawURL, headers)
 	if key == "" {
 		return engine.Probe(ctx, client, rawURL, headers)
 	}
@@ -524,8 +588,11 @@ func (m *Manager) probeCached(
 			}
 		}
 		m.probeCache[key] = cachedProbe{res: cloneProbeResult(res), expiresAt: exp}
-		if fin := strings.TrimSpace(res.FinalURL); fin != "" && fin != key {
-			m.probeCache[fin] = cachedProbe{res: cloneProbeResult(res), expiresAt: exp}
+		if fin := strings.TrimSpace(res.FinalURL); fin != "" {
+			finKey := probeCacheKey(fin, headers)
+			if finKey != "" && finKey != key {
+				m.probeCache[finKey] = cachedProbe{res: cloneProbeResult(res), expiresAt: exp}
+			}
 		}
 	}
 	close(call.done)
@@ -539,7 +606,7 @@ func (m *Manager) probeCached(
 func (m *Manager) Probe(ctx context.Context, rawURL string, headers map[string]string) (*ProbeResponse, error) {
 	cfg := m.Settings()
 	mergedHeaders := mergeDefaultHeaders(headers, cfg.UserAgent)
-	client := m.buildHTTPClient(cfg, 1)
+	client := m.buildProbeHTTPClient(cfg)
 
 	res, err := m.probeCached(ctx, client, rawURL, mergedHeaders)
 	if err != nil {
@@ -555,25 +622,38 @@ func (m *Manager) Probe(ctx context.Context, rawURL string, headers map[string]s
 	}, nil
 }
 
-// Add probes req.URL, checks for an unfinished duplicate with the same final
-// URL, resolves the target category folder and unique file path, persists the
-// record, and optionally starts or queues it.
+// Add validates req.URL, checks for an immediate unfinished duplicate, persists
+// the record, and publishes the "added" event.
+//
+// Fix A (Acknowledge First, Probe Later): when StartNow is true and the URL is
+// not already in the probe cache, Add returns HTTP 201 immediately (< 200 ms)
+// with status "queued" (rendered as Connecting in the UI) and runs Probe, final
+// naming, duplicate-on-redirect, disk-space precheck, and engine start in the
+// background so a slow server never delays the progress window.
 func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
-	if strings.TrimSpace(req.URL) == "" {
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
 		return nil, errors.New("add download: URL is required")
+	}
+	if parsed, err := url.Parse(rawURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("add download: invalid URL %q", rawURL)
 	}
 
 	cfg := m.Settings()
 	mergedHeaders := mergeDefaultHeaders(req.Headers, cfg.UserAgent)
-	client := m.buildHTTPClient(cfg, 1)
 
-	probe, err := m.probeCached(ctx, client, req.URL, mergedHeaders)
-	if err != nil {
-		return nil, err
+	queueID := store.DefaultQueueID
+	if strings.TrimSpace(req.QueueID) != "" {
+		q, err := m.store.GetQueue(req.QueueID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve queue %q: %w", req.QueueID, err)
+		}
+		queueID = q.ID
 	}
 
+	// Fast synchronous exact-URL duplicate check before any network call.
 	if !req.AllowDuplicate {
-		existing, err := m.store.FindUnfinishedByFinalURL(probe.FinalURL)
+		existing, err := m.store.FindUnfinishedByFinalURL(rawURL)
 		if err == nil && existing != nil {
 			m.overlayRuntime(existing)
 			return &AddResult{
@@ -585,74 +665,6 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
-	}
-
-	incomingName := strings.TrimSpace(req.FileName)
-	var fileName string
-	nameWasGenericOrEmpty := !engine.IsValidCaptureFileName(incomingName)
-	if !nameWasGenericOrEmpty {
-		fileName = engine.SanitizeFileName(incomingName)
-	} else {
-		fileName = engine.ResolveCaptureFileName(engine.CaptureNameInput{
-			ExtensionFileName: incomingName,
-			ProbeFileName:     probe.FileName,
-			ProbeCDFileName:   probe.ContentDispositionFileName,
-			FinalURL:          probe.FinalURL,
-			OriginalURL:       req.URL,
-			MimeType:          probe.ContentType,
-		})
-	}
-
-	category := appdirs.CategoryFor(fileName)
-	if strings.TrimSpace(req.Category) != "" {
-		normCat := appdirs.NormalizeCategory(req.Category)
-		// If the incoming fileName was empty/generic (e.g. "download.bin") and
-		// got corrected by our safety net, also recompute category when the
-		// caller only passed the default "General" category.
-		if !nameWasGenericOrEmpty || !strings.EqualFold(normCat, appdirs.CategoryGeneral) {
-			category = normCat
-		}
-	}
-
-	var saveDir string
-	if strings.TrimSpace(req.SavePath) != "" {
-		saveDir = filepath.Clean(req.SavePath)
-		if err := os.MkdirAll(saveDir, 0o755); err != nil {
-			return nil, fmt.Errorf("create save directory: %w", err)
-		}
-	} else if customDir := strings.TrimSpace(cfg.CategoryDirs[category]); customDir != "" {
-		saveDir = filepath.Clean(customDir)
-		if err := os.MkdirAll(saveDir, 0o755); err != nil {
-			return nil, fmt.Errorf("create category directory: %w", err)
-		}
-	} else {
-		saveDir, err = appdirs.CategoryDirWithRoot(cfg.DownloadsRoot, category)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	filePath, err := m.resolveUniqueTargetPath(filepath.Join(saveDir, fileName))
-	if err != nil {
-		return nil, err
-	}
-	fileName = filepath.Base(filePath)
-
-	// Step 1.2 & 2.1: Validate FAT32 4 GiB limit and available free disk space
-	// BEFORE creating the download record or .part file.
-	if probe.TotalSize > 0 {
-		if _, preErr := engine.CheckDestinationPreconditions(saveDir, probe.TotalSize, probe.TotalSize); preErr != nil {
-			return nil, preErr
-		}
-	}
-
-	queueID := store.DefaultQueueID
-	if strings.TrimSpace(req.QueueID) != "" {
-		q, err := m.store.GetQueue(req.QueueID)
-		if err != nil {
-			return nil, fmt.Errorf("resolve queue %q: %w", req.QueueID, err)
-		}
-		queueID = q.ID
 	}
 
 	maxConns := req.MaxConns
@@ -668,23 +680,76 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 		kind = store.KindHTTP
 	}
 
+	// Fast async path (Fix A): if StartNow is true and probe is not cached,
+	// persist and publish immediately, then probe & start in the background.
+	cachedProbe, hasCachedProbe := m.lookupProbeCache(rawURL, mergedHeaders)
+	if req.StartNow && !hasCachedProbe {
+		return m.addAsyncProbe(req, rawURL, cfg, mergedHeaders, queueID, maxConns, speedLimit, kind)
+	}
+
+	var (
+		probe *engine.ProbeResult
+		err   error
+	)
+	if hasCachedProbe {
+		probe = cachedProbe
+		trace.Log("daemon", "", "probe_done", map[string]any{"method": probe.Method, "size": probe.TotalSize, "cached": true})
+	} else {
+		client := m.buildProbeHTTPClient(cfg)
+		trace.Log("daemon", "", "probe_start", map[string]any{"host": trace.SafeHost(rawURL)})
+		probe, err = m.probeCached(ctx, client, rawURL, mergedHeaders)
+		if err != nil {
+			trace.Log("daemon", "", "probe_done", map[string]any{"err": err.Error()})
+			return nil, err
+		}
+		trace.Log("daemon", "", "probe_done", map[string]any{"method": probe.Method, "size": probe.TotalSize})
+	}
+
+	if !req.AllowDuplicate && probe.FinalURL != "" && probe.FinalURL != rawURL {
+		existing, err := m.store.FindUnfinishedByFinalURL(probe.FinalURL)
+		if err == nil && existing != nil {
+			m.overlayRuntime(existing)
+			return &AddResult{
+				Duplicate:  true,
+				ExistingID: existing.ID,
+				Download:   *existing,
+			}, nil
+		}
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	fileName, category, saveDir, filePath, err := m.resolveDownloadTarget(req, cfg, rawURL, probe)
+	if err != nil {
+		return nil, err
+	}
+
+	// Step 1.2 & 2.1: Validate FAT32 4 GiB limit and available free disk space
+	// BEFORE creating the download record or .part file.
+	if probe.TotalSize > 0 {
+		if _, preErr := engine.CheckDestinationPreconditions(saveDir, probe.TotalSize, probe.TotalSize); preErr != nil {
+			return nil, preErr
+		}
+	}
+
 	rec := &store.DownloadRecord{
-		ID:          newID(),
-		Kind:        kind,
-		URL:         req.URL,
-		FinalURL:    probe.FinalURL,
-		FilePath:    filePath,
-		FileName:    fileName,
-		Category:    category,
-		TotalSize:   probe.TotalSize,
-		Downloaded:  0,
-		Status:      engine.StatusQueued,
-		ETASeconds:  -1,
-		CreatedAt:   m.nowFunc().UTC().Format(time.RFC3339),
-		Description: req.Description,
-		Referer:     headerLookup(mergedHeaders, "Referer"),
-		UserAgent:   headerLookup(mergedHeaders, "User-Agent"),
-		Headers:     mergedHeaders,
+		ID:           newID(),
+		Kind:         kind,
+		URL:          rawURL,
+		FinalURL:     probe.FinalURL,
+		FilePath:     filePath,
+		FileName:     fileName,
+		Category:     category,
+		TotalSize:    probe.TotalSize,
+		Downloaded:   0,
+		Status:       engine.StatusQueued,
+		ETASeconds:   -1,
+		CreatedAt:    m.nowFunc().UTC().Format(time.RFC3339),
+		Description:  req.Description,
+		Referer:      headerLookup(mergedHeaders, "Referer"),
+		UserAgent:    headerLookup(mergedHeaders, "User-Agent"),
+		Headers:      mergedHeaders,
 		MaxConns:     maxConns,
 		SpeedLimit:   speedLimit,
 		QueueID:      queueID,
@@ -694,15 +759,18 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 	if err := m.store.CreateDownload(rec); err != nil {
 		return nil, err
 	}
+	trace.Log("daemon", rec.ID, "record_created", map[string]any{"size": rec.TotalSize})
 
 	addedEvent := *rec
 	if req.ShowProgress && req.StartNow {
 		addedEvent.ShowProgress = true
+		m.markOpeningProgressWindow(rec.ID)
 	}
 	m.bus.Publish(Event{
 		Type: EventAdded,
 		Data: addedEvent,
 	})
+	trace.Log("daemon", rec.ID, "added_event_published", map[string]any{"showProgress": addedEvent.ShowProgress})
 
 	if req.StartNow {
 		m.mu.Lock()
@@ -719,6 +787,263 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 		return &AddResult{Download: *rec}, nil
 	}
 	return &AddResult{Download: *latest}, nil
+}
+
+func (m *Manager) markOpeningProgressWindow(id string) {
+	now := m.nowFunc()
+	m.mu.Lock()
+	m.openingWindowUntil[id] = now.Add(10 * time.Second)
+	m.recentShowProgress[id] = now.Add(30 * time.Second)
+	m.mu.Unlock()
+}
+
+func (m *Manager) resolveDownloadTarget(
+	req AddRequest,
+	cfg store.Settings,
+	rawURL string,
+	probe *engine.ProbeResult,
+) (fileName, category, saveDir, filePath string, err error) {
+	incomingName := strings.TrimSpace(req.FileName)
+	nameWasGenericOrEmpty := !engine.IsValidCaptureFileName(incomingName)
+	if !nameWasGenericOrEmpty {
+		fileName = engine.SanitizeFileName(incomingName)
+	} else {
+		in := engine.CaptureNameInput{
+			ExtensionFileName: incomingName,
+			OriginalURL:       rawURL,
+		}
+		if probe != nil {
+			in.ProbeFileName = probe.FileName
+			in.ProbeCDFileName = probe.ContentDispositionFileName
+			in.FinalURL = probe.FinalURL
+			in.MimeType = probe.ContentType
+		}
+		fileName = engine.ResolveCaptureFileName(in)
+	}
+
+	category = appdirs.CategoryFor(fileName)
+	if strings.TrimSpace(req.Category) != "" {
+		normCat := appdirs.NormalizeCategory(req.Category)
+		if !nameWasGenericOrEmpty || !strings.EqualFold(normCat, appdirs.CategoryGeneral) {
+			category = normCat
+		}
+	}
+
+	if strings.TrimSpace(req.SavePath) != "" {
+		saveDir = filepath.Clean(req.SavePath)
+		if err = os.MkdirAll(saveDir, 0o755); err != nil {
+			return "", "", "", "", fmt.Errorf("create save directory: %w", err)
+		}
+	} else if customDir := strings.TrimSpace(cfg.CategoryDirs[category]); customDir != "" {
+		saveDir = filepath.Clean(customDir)
+		if err = os.MkdirAll(saveDir, 0o755); err != nil {
+			return "", "", "", "", fmt.Errorf("create category directory: %w", err)
+		}
+	} else {
+		saveDir, err = appdirs.CategoryDirWithRoot(cfg.DownloadsRoot, category)
+		if err != nil {
+			return "", "", "", "", err
+		}
+	}
+
+	filePath, err = m.resolveUniqueTargetPath(filepath.Join(saveDir, fileName))
+	if err != nil {
+		return "", "", "", "", err
+	}
+	fileName = filepath.Base(filePath)
+	return fileName, category, saveDir, filePath, nil
+}
+
+func (m *Manager) addAsyncProbe(
+	req AddRequest,
+	rawURL string,
+	cfg store.Settings,
+	mergedHeaders map[string]string,
+	queueID string,
+	maxConns int,
+	speedLimit int64,
+	kind string,
+) (*AddResult, error) {
+	fileName, category, _, filePath, err := m.resolveDownloadTarget(req, cfg, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	rec := &store.DownloadRecord{
+		ID:          newID(),
+		Kind:        kind,
+		URL:         rawURL,
+		FinalURL:    rawURL,
+		FilePath:    filePath,
+		FileName:    fileName,
+		Category:    category,
+		TotalSize:   -1,
+		Downloaded:  0,
+		Status:      engine.StatusQueued,
+		ETASeconds:  -1,
+		CreatedAt:   m.nowFunc().UTC().Format(time.RFC3339),
+		Description: req.Description,
+		Referer:     headerLookup(mergedHeaders, "Referer"),
+		UserAgent:   headerLookup(mergedHeaders, "User-Agent"),
+		Headers:     mergedHeaders,
+		MaxConns:    maxConns,
+		SpeedLimit:  speedLimit,
+		QueueID:     queueID,
+	}
+
+	if err := m.store.CreateDownload(rec); err != nil {
+		return nil, err
+	}
+	trace.Log("daemon", rec.ID, "record_created", map[string]any{"size": rec.TotalSize, "asyncProbe": true})
+
+	addedEvent := *rec
+	if req.ShowProgress {
+		addedEvent.ShowProgress = true
+		m.markOpeningProgressWindow(rec.ID)
+	}
+	m.bus.Publish(Event{
+		Type: EventAdded,
+		Data: addedEvent,
+	})
+	trace.Log("daemon", rec.ID, "added_event_published", map[string]any{"showProgress": addedEvent.ShowProgress, "asyncProbe": true})
+
+	probeCtx, probeCancel := context.WithCancel(m.ctx)
+	m.mu.Lock()
+	m.pendingProbeCancels[rec.ID] = probeCancel
+	m.mu.Unlock()
+
+	recCopy := *rec
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer func() {
+			probeCancel()
+			m.mu.Lock()
+			delete(m.pendingProbeCancels, recCopy.ID)
+			m.mu.Unlock()
+		}()
+		m.probeAndStartAsync(probeCtx, recCopy, req, cfg, mergedHeaders)
+	}()
+
+	return &AddResult{Download: *rec}, nil
+}
+
+func (m *Manager) probeAndStartAsync(
+	probeCtx context.Context,
+	initialRec store.DownloadRecord,
+	req AddRequest,
+	cfg store.Settings,
+	mergedHeaders map[string]string,
+) {
+	client := m.buildProbeHTTPClient(cfg)
+	trace.Log("daemon", initialRec.ID, "probe_start", map[string]any{"host": trace.SafeHost(initialRec.URL), "async": true})
+	probe, err := m.probeCached(engine.WithProbeTraceID(probeCtx, initialRec.ID), client, initialRec.URL, mergedHeaders)
+	if err != nil {
+		trace.Log("daemon", initialRec.ID, "probe_done", map[string]any{"err": err.Error(), "async": true})
+		cur, gErr := m.store.GetDownload(initialRec.ID)
+		if gErr != nil || cur.Status == engine.StatusCancelled || cur.Status == engine.StatusCancelling || cur.Status == engine.StatusPaused {
+			return
+		}
+		cur.Status = engine.StatusError
+		cur.ErrorMessage = err.Error()
+		_ = m.store.UpdateDownload(cur)
+		m.bus.Publish(Event{Type: EventState, Data: *cur})
+		return
+	}
+	trace.Log("daemon", initialRec.ID, "probe_done", map[string]any{"method": probe.Method, "size": probe.TotalSize, "async": true})
+
+	cur, gErr := m.store.GetDownload(initialRec.ID)
+	if gErr != nil || cur.Status == engine.StatusCancelled || cur.Status == engine.StatusCancelling || cur.Status == engine.StatusPaused {
+		return
+	}
+
+	// Check redirected URL duplicate against any OTHER unfinished download.
+	if !req.AllowDuplicate && probe.FinalURL != "" && probe.FinalURL != initialRec.URL {
+		if existing, fErr := m.store.FindUnfinishedByFinalURL(probe.FinalURL); fErr == nil && existing != nil && existing.ID != cur.ID {
+			cur.Status = engine.StatusError
+			cur.ErrorMessage = "A download for this URL already exists"
+			_ = m.store.UpdateDownload(cur)
+			m.bus.Publish(Event{Type: EventState, Data: *cur})
+			return
+		}
+	}
+
+	// Recompute final filename/category/path using probe metadata.
+	incomingName := strings.TrimSpace(req.FileName)
+	nameWasGenericOrEmpty := !engine.IsValidCaptureFileName(incomingName)
+	var finalName string
+	if !nameWasGenericOrEmpty {
+		finalName = engine.SanitizeFileName(incomingName)
+	} else {
+		finalName = engine.ResolveCaptureFileName(engine.CaptureNameInput{
+			ExtensionFileName: incomingName,
+			ProbeFileName:     probe.FileName,
+			ProbeCDFileName:   probe.ContentDispositionFileName,
+			FinalURL:          probe.FinalURL,
+			OriginalURL:       initialRec.URL,
+			MimeType:          probe.ContentType,
+		})
+	}
+	finalCat := appdirs.CategoryFor(finalName)
+	if strings.TrimSpace(req.Category) != "" {
+		normCat := appdirs.NormalizeCategory(req.Category)
+		if !nameWasGenericOrEmpty || !strings.EqualFold(normCat, appdirs.CategoryGeneral) {
+			finalCat = normCat
+		}
+	}
+	saveDir := filepath.Dir(cur.FilePath)
+	if strings.TrimSpace(req.SavePath) == "" {
+		if customDir := strings.TrimSpace(cfg.CategoryDirs[finalCat]); customDir != "" {
+			saveDir = filepath.Clean(customDir)
+			_ = os.MkdirAll(saveDir, 0o755)
+		} else if resolvedDir, dirErr := appdirs.CategoryDirWithRoot(cfg.DownloadsRoot, finalCat); dirErr == nil {
+			saveDir = resolvedDir
+		}
+	}
+	desiredPath := filepath.Join(saveDir, finalName)
+	finalPath := cur.FilePath
+	if !strings.EqualFold(desiredPath, cur.FilePath) {
+		if uniq, uErr := m.resolveUniqueTargetPath(desiredPath); uErr == nil {
+			finalPath = uniq
+			finalName = filepath.Base(uniq)
+		}
+	} else {
+		finalName = filepath.Base(cur.FilePath)
+	}
+
+	// FAT32 4 GiB limit and available free disk space precheck.
+	if probe.TotalSize > 0 {
+		if _, preErr := engine.CheckDestinationPreconditions(saveDir, probe.TotalSize, probe.TotalSize); preErr != nil {
+			cur.FinalURL = probe.FinalURL
+			cur.FileName = finalName
+			cur.FilePath = finalPath
+			cur.Category = finalCat
+			cur.TotalSize = probe.TotalSize
+			cur.AcceptRanges = probe.AcceptRanges
+			cur.Status = engine.StatusError
+			cur.ErrorMessage = preErr.Error()
+			_ = m.store.UpdateDownload(cur)
+			m.bus.Publish(Event{Type: EventState, Data: *cur})
+			return
+		}
+	}
+
+	cur.FinalURL = probe.FinalURL
+	cur.FileName = finalName
+	cur.FilePath = finalPath
+	cur.Category = finalCat
+	cur.TotalSize = probe.TotalSize
+	cur.AcceptRanges = probe.AcceptRanges
+	if err := m.store.UpdateDownload(cur); err != nil {
+		return
+	}
+	m.bus.Publish(Event{Type: EventState, Data: *cur})
+
+	m.mu.Lock()
+	m.wantStart[cur.ID] = true
+	m.pendingProbes[cur.ID] = cloneProbeResult(probe)
+	m.mu.Unlock()
+	m.dispatchQueue(cur.QueueID)
 }
 
 // RelayUICommand broadcasts a UI coordination command (e.g. focusing an
@@ -837,6 +1162,24 @@ func (m *Manager) overlayRuntime(rec *store.DownloadRecord) {
 	m.mu.Unlock()
 }
 
+// OverlayRecentShowProgress marks downloads that were started with
+// showProgress:true within the last 30 seconds (used exclusively by WebSocket
+// reconnect recovery queries so GET /downloads never exposes stored flags).
+func (m *Manager) OverlayRecentShowProgress(items []store.DownloadRecord) {
+	now := m.nowFunc()
+	m.mu.Lock()
+	for i := range items {
+		if exp, ok := m.recentShowProgress[items[i].ID]; ok {
+			if now.Before(exp) {
+				items[i].ShowProgress = true
+			} else {
+				delete(m.recentShowProgress, items[i].ID)
+			}
+		}
+	}
+	m.mu.Unlock()
+}
+
 // Pause immediately initiates a non-blocking pause on a downloading or queued
 // download. Active downloads transition to "pausing" immediately (< 100 ms)
 // and publish "paused" once the network side stops.
@@ -865,11 +1208,16 @@ func (m *Manager) Pause(id string) (*store.DownloadRecord, error) {
 	m.mu.Lock()
 	act, running := m.active[id]
 	vact, vidRunning := m.activeVideos[id]
+	probeCancel := m.pendingProbeCancels[id]
 	delete(m.wantStart, id)
 	if running {
 		act.transitioning = engine.StatusPausing
 	}
 	m.mu.Unlock()
+
+	if probeCancel != nil {
+		probeCancel()
+	}
 
 	if running {
 		rec.Status = engine.StatusPausing
@@ -988,12 +1336,17 @@ func (m *Manager) Cancel(id string) (*store.DownloadRecord, error) {
 	m.mu.Lock()
 	act, running := m.active[id]
 	vact, vidRunning := m.activeVideos[id]
+	probeCancel := m.pendingProbeCancels[id]
 	delete(m.wantStart, id)
 	delete(m.progressDirty, id)
 	if running {
 		act.transitioning = engine.StatusCancelling
 	}
 	m.mu.Unlock()
+
+	if probeCancel != nil {
+		probeCancel()
+	}
 
 	if running {
 		filePath := rec.FilePath
@@ -1071,12 +1424,17 @@ func (m *Manager) Delete(id string, deleteFile bool) error {
 	m.mu.Lock()
 	act, running := m.active[id]
 	vact, vidRunning := m.activeVideos[id]
+	probeCancel := m.pendingProbeCancels[id]
 	delete(m.wantStart, id)
 	delete(m.progressDirty, id)
 	if running {
 		act.transitioning = engine.StatusCancelling
 	}
 	m.mu.Unlock()
+
+	if probeCancel != nil {
+		probeCancel()
+	}
 
 	if running {
 		filePath := rec.FilePath
@@ -1452,6 +1810,7 @@ func (m *Manager) launchDownload(rec store.DownloadRecord) {
 	rec.ErrorMessage = ""
 	_ = m.store.UpdateDownload(&rec)
 	m.bus.Publish(Event{Type: EventState, Data: rec})
+	trace.Log("daemon", rec.ID, "engine_start", map[string]any{"resume": isResume})
 
 	m.wg.Add(1)
 	go func() {
@@ -1517,12 +1876,19 @@ func (m *Manager) handleProgressEvent(id string, act *activeDownload, ev engine.
 			TotalSize:  ev.TotalSize,
 		}
 	}
+	firstProg := !act.firstProgressLogged
+	if firstProg {
+		act.firstProgressLogged = true
+	}
 	m.mu.Unlock()
 
 	m.bus.Publish(Event{
 		Type: EventProgress,
 		Data: ev,
 	})
+	if firstProg {
+		trace.Log("daemon", id, "first_progress_event_published", map[string]any{"downloaded": ev.Downloaded})
+	}
 }
 
 func (m *Manager) finishDownload(id string, act *activeDownload, runErr error) {
@@ -1612,12 +1978,22 @@ func (m *Manager) SetWatchedDownloads(ids []string) {
 // IsDownloadWatched reports whether download id should emit high-frequency
 // (500 ms) progress updates.
 func (m *Manager) IsDownloadWatched(id string) bool {
+	now := m.nowFunc()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.watchedSynced {
 		return true
 	}
-	return m.watchedProgress[id]
+	if m.watchedProgress[id] {
+		return true
+	}
+	if until, ok := m.openingWindowUntil[id]; ok {
+		if now.Before(until) {
+			return true
+		}
+		delete(m.openingWindowUntil, id)
+	}
+	return false
 }
 
 func (m *Manager) runProgressDBFlusher(ctx context.Context) {
@@ -1840,6 +2216,63 @@ func (m *Manager) resolveUniqueTargetPath(desired string) (string, error) {
 	return "", errors.New("could not find unique download target path")
 }
 
+func (m *Manager) getSharedTransport(cfg store.Settings, maxConns int, forProbe bool) *http.Transport {
+	proxyVal := strings.TrimSpace(cfg.Proxy)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.sharedTransportProxy != proxyVal {
+		m.sharedTransportProxy = proxyVal
+		m.sharedProbeTransport = nil
+		m.sharedDownloadTransport = nil
+	}
+
+	proxyFn := resolveProxyFunc(proxyVal)
+	if forProbe {
+		if m.sharedProbeTransport == nil {
+			m.sharedProbeTransport = engine.NewSharedTransport(proxyFn, 16, true)
+		}
+		return m.sharedProbeTransport
+	}
+	if m.sharedDownloadTransport == nil {
+		if maxConns < 16 {
+			maxConns = 16
+		}
+		m.sharedDownloadTransport = engine.NewSharedTransport(proxyFn, maxConns, false)
+	}
+	return m.sharedDownloadTransport
+}
+
+func resolveProxyFunc(proxyVal string) func(*http.Request) (*url.URL, error) {
+	switch strings.ToLower(strings.TrimSpace(proxyVal)) {
+	case "none":
+		return nil
+	case "", "system":
+		return http.ProxyFromEnvironment
+	default:
+		rawProxy := proxyVal
+		if !strings.Contains(rawProxy, "://") {
+			rawProxy = "http://" + rawProxy
+		}
+		if parsed, err := url.Parse(rawProxy); err == nil {
+			return http.ProxyURL(parsed)
+		}
+		return http.ProxyFromEnvironment
+	}
+}
+
+func (m *Manager) buildProbeHTTPClient(cfg store.Settings) *http.Client {
+	return &http.Client{
+		Transport: m.getSharedTransport(cfg, 16, true),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		},
+	}
+}
+
 func (m *Manager) buildHTTPClient(cfg store.Settings, maxConns int) *http.Client {
 	if maxConns < 1 {
 		maxConns = cfg.MaxConnsDefault
@@ -1847,35 +2280,8 @@ func (m *Manager) buildHTTPClient(cfg store.Settings, maxConns int) *http.Client
 	if maxConns < 1 {
 		maxConns = 8
 	}
-
-	proxyFn := http.ProxyFromEnvironment
-	proxyVal := strings.TrimSpace(cfg.Proxy)
-	switch strings.ToLower(proxyVal) {
-	case "none":
-		proxyFn = nil
-	case "", "system":
-		proxyFn = http.ProxyFromEnvironment
-	default:
-		rawProxy := proxyVal
-		if !strings.Contains(rawProxy, "://") {
-			rawProxy = "http://" + rawProxy
-		}
-		if parsed, err := url.Parse(rawProxy); err == nil {
-			proxyFn = http.ProxyURL(parsed)
-		}
-	}
-
-	transport := &http.Transport{
-		Proxy:                 proxyFn,
-		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns:          maxConns * 2,
-		MaxIdleConnsPerHost:   maxConns,
-		DisableCompression:    true,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-	}
 	return &http.Client{
-		Transport: transport,
+		Transport: m.getSharedTransport(cfg, maxConns, false),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("stopped after 10 redirects")

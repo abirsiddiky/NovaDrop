@@ -12,6 +12,7 @@ import (
 	"novadrop/internal/manager"
 	"novadrop/internal/store"
 	"novadrop/internal/torrentsvc"
+	"novadrop/internal/trace"
 	"novadrop/internal/video"
 )
 
@@ -57,6 +58,9 @@ func (s *Server) handleListDownloads(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []store.DownloadRecord{}
+	}
+	if q.Get("recover") == "1" {
+		s.mgr.OverlayRecentShowProgress(items)
 	}
 	writeJSON(w, http.StatusOK, items)
 }
@@ -107,6 +111,11 @@ func (s *Server) handleAddDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	trace.Log("daemon", "", "post_downloads_recv", map[string]any{
+		"host":         trace.SafeHost(req.URL),
+		"startNow":     req.StartNow,
+		"showProgress": req.ShowProgress,
+	})
 	res, err := s.mgr.Add(r.Context(), req)
 	if err != nil {
 		writePreconditionOrError(w, http.StatusBadRequest, err)

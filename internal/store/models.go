@@ -109,6 +109,7 @@ type Settings struct {
 	ShowProgressWindow          bool              `json:"showProgressWindow"`
 	ShowCompletionDialog        bool              `json:"showCompletionDialog"`
 	MaxProgressWindows          int               `json:"maxProgressWindows"`
+	KeepProgressStandby         bool              `json:"keepProgressStandby"`
 	Preallocate                 string            `json:"preallocate"`       // "sparse" (default) | "none"
 	LargeFileMaxConns           int               `json:"largeFileMaxConns"` // 0 = auto (4 on rotational/unknown, 8 on SSD); >0 = override
 }
@@ -150,6 +151,7 @@ func DefaultSettings(downloadsRoot string) Settings {
 		ShowProgressWindow:          true,
 		ShowCompletionDialog:        true,
 		MaxProgressWindows:          3,
+		KeepProgressStandby:         true,
 		Preallocate:                 "sparse",
 		LargeFileMaxConns:           0,
 	}

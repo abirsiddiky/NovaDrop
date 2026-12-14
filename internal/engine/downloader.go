@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"novadrop/internal/devdiag"
+	"novadrop/internal/trace"
 )
 
 const (
@@ -99,7 +101,10 @@ type Downloader struct {
 	stopErr            error
 	fallbackSingleConn bool
 	fatalErr           error
-	onCloseCleanup     func()
+	onCloseCleanup       func()
+	firstReqLogged       atomic.Bool
+	firstByteLogged      atomic.Bool
+	firstProgressEmitted atomic.Bool
 }
 
 // NewDownloader creates a Downloader configured for a fresh download.
@@ -360,6 +365,9 @@ func (d *Downloader) run(ctx context.Context, isResume bool) error {
 	d.state.Status = StatusDownloading
 	rawURL := d.state.URL
 	headers := copyHeaders(d.state.Headers)
+	d.firstReqLogged.Store(false)
+	d.firstByteLogged.Store(false)
+	d.firstProgressEmitted.Store(false)
 	d.mu.Unlock()
 
 	defer func() {
@@ -385,7 +393,7 @@ func (d *Downloader) run(ctx context.Context, isResume bool) error {
 	if !isResume && cachedProbe != nil {
 		probeRes = cachedProbe
 	} else {
-		probeRes, err = Probe(runCtx, d.client, rawURL, headers)
+		probeRes, err = Probe(WithProbeTraceID(runCtx, d.state.ID), d.client, rawURL, headers)
 		if err != nil {
 			return d.handlePreStartFailure(ctx, err)
 		}
@@ -627,6 +635,7 @@ func (d *Downloader) prepareFilesAndSegments(
 			_ = f.Close()
 			return false, err
 		}
+		trace.Log("daemon", d.state.ID, "prealloc_done", map[string]any{"size": totalSize})
 		target = f
 	}
 
@@ -684,8 +693,18 @@ func (d *Downloader) startDiskWriter(
 					}
 				}
 			}
-			d.speed.add(written, time.Now())
+			now := time.Now()
+			d.speed.add(written, now)
+			var firstEv *ProgressEvent
+			if d.firstProgressEmitted.CompareAndSwap(false, true) {
+				ev := d.buildProgressEventLocked(now)
+				firstEv = &ev
+			}
 			d.mu.Unlock()
+			if firstEv != nil {
+				devdiag.RecordProgressEvent(len(firstEv.Segments), *firstEv)
+				emitNonBlocking(d.events, *firstEv, true)
+			}
 		},
 		onError: func(err error, fatal bool) {
 			d.mu.Lock()
@@ -963,6 +982,9 @@ func (d *Downloader) runSegment(genCtx context.Context, genCancel context.Cancel
 			}
 		}
 
+		if d.firstReqLogged.CompareAndSwap(false, true) {
+			trace.Log("daemon", d.state.ID, "first_segment_request_sent", map[string]any{"seg": segIdx})
+		}
 		resp, err := d.client.Do(req)
 		if err != nil {
 			if genCtx.Err() != nil {
@@ -1191,6 +1213,9 @@ func (d *Downloader) streamSegmentBody(
 		reachedEnd := false
 
 		if n > 0 {
+			if d.firstByteLogged.CompareAndSwap(false, true) {
+				trace.Log("daemon", d.state.ID, "first_segment_first_byte", map[string]any{"bytes": n})
+			}
 			*consecutiveFailures = 0
 
 			// Re-check curEnd after blocking Read in case stealWork shortened this segment.

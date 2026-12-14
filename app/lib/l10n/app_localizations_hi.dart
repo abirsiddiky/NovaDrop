@@ -1424,6 +1424,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get optShowCompletionDialog => 'पूर्ण होने का संवाद दिखाएं';
 
   @override
+  String get optKeepProgressStandby =>
+      'तुरंत दिखाने के लिए एक प्रगति विंडो तैयार रखें';
+
+  @override
   String get optMaxProgressWindows => 'एक साथ अधिकतम प्रगति विंडो';
 
   @override

@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
@@ -61,14 +63,33 @@ class EventsService {
     );
 
     try {
-      final ch = WebSocketChannel.connect(uri);
+      final WebSocketChannel ch = kIsWeb
+          ? WebSocketChannel.connect(uri)
+          : IOWebSocketChannel.connect(
+              uri,
+              pingInterval: const Duration(seconds: 20),
+            );
       _channel = ch;
-      _setState(EventsConnectionState.connected);
       _backoffMs = 500;
+
+      unawaited(
+        ch.ready.then((_) {
+          if (!_disposed && identical(_channel, ch)) {
+            _setState(EventsConnectionState.connected);
+          }
+        }).catchError((_) {
+          if (!_disposed && identical(_channel, ch)) {
+            _scheduleReconnect();
+          }
+        }),
+      );
 
       _sub = ch.stream.listen(
         (dynamic message) {
           if (message is! String) return;
+          if (_state != EventsConnectionState.connected) {
+            _setState(EventsConnectionState.connected);
+          }
           _ingestRawMessage(message);
         },
         onError: (_) => _scheduleReconnect(),

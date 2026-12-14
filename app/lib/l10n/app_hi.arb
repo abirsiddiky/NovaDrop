@@ -431,6 +431,7 @@
   "actionShowProgressWindow": "प्रगति विंडो दिखाएं",
   "optShowProgressWindow": "डाउनलोड शुरू होने पर प्रगति विंडो दिखाएं",
   "optShowCompletionDialog": "पूर्ण होने का संवाद दिखाएं",
+  "optKeepProgressStandby": "तुरंत दिखाने के लिए एक प्रगति विंडो तैयार रखें",
   "optMaxProgressWindows": "एक साथ अधिकतम प्रगति विंडो",
   "videoStageDownloadingVideo": "वीडियो डाउनलोड हो रहा है",
   "videoStageDownloadingAudio": "ऑडियो डाउनलोड हो रहा है",

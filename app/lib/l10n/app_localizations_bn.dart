@@ -1422,6 +1422,10 @@ class AppLocalizationsBn extends AppLocalizations {
   String get optShowCompletionDialog => 'সম্পন্ন হওয়ার ডায়ালগ দেখান';
 
   @override
+  String get optKeepProgressStandby =>
+      'তাৎক্ষণিক প্রদর্শনের জন্য একটি অগ্রগতি উইন্ডো প্রস্তুত রাখুন';
+
+  @override
   String get optMaxProgressWindows => 'একসাথে সর্বোচ্চ অগ্রগতি উইন্ডো';
 
   @override

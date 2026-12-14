@@ -478,6 +478,7 @@ class AppSettings {
     this.showProgressWindow = true,
     this.showCompletionDialog = true,
     this.maxProgressWindows = 3,
+    this.keepProgressStandby = true,
     this.preallocate = 'sparse',
     this.largeFileMaxConns = 0,
   });
@@ -509,6 +510,7 @@ class AppSettings {
   final bool showProgressWindow;
   final bool showCompletionDialog;
   final int maxProgressWindows;
+  final bool keepProgressStandby;
   final String preallocate;
   final int largeFileMaxConns;
 
@@ -535,6 +537,7 @@ class AppSettings {
     bool? showProgressWindow,
     bool? showCompletionDialog,
     int? maxProgressWindows,
+    bool? keepProgressStandby,
     String? preallocate,
     int? largeFileMaxConns,
   }) {
@@ -568,6 +571,7 @@ class AppSettings {
       showProgressWindow: showProgressWindow ?? this.showProgressWindow,
       showCompletionDialog: showCompletionDialog ?? this.showCompletionDialog,
       maxProgressWindows: maxProgressWindows ?? this.maxProgressWindows,
+      keepProgressStandby: keepProgressStandby ?? this.keepProgressStandby,
       preallocate: preallocate ?? this.preallocate,
       largeFileMaxConns: largeFileMaxConns ?? this.largeFileMaxConns,
     );
@@ -618,6 +622,7 @@ class AppSettings {
       showProgressWindow: json['showProgressWindow'] != false,
       showCompletionDialog: json['showCompletionDialog'] != false,
       maxProgressWindows: _asInt(json['maxProgressWindows'], 3).clamp(1, 10),
+      keepProgressStandby: json['keepProgressStandby'] != false,
       preallocate: (json['preallocate'] ?? 'sparse').toString(),
       largeFileMaxConns: _asInt(json['largeFileMaxConns']),
     );
@@ -651,6 +656,7 @@ class AppSettings {
         'showProgressWindow': showProgressWindow,
         'showCompletionDialog': showCompletionDialog,
         'maxProgressWindows': maxProgressWindows,
+        'keepProgressStandby': keepProgressStandby,
         'preallocate': preallocate,
         'largeFileMaxConns': largeFileMaxConns,
       };
