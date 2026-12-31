@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"novadrop/internal/appdirs"
+	"novadrop/internal/redact"
 )
 
 const nmhostLogMaxBytes = 2 * 1024 * 1024
@@ -58,6 +59,8 @@ func (l *nmhostLogger) LogRoute(msgType, route string, status int, dur time.Dura
 	ts := time.Now().UTC().Format(time.RFC3339Nano)
 	if errMsg == "" {
 		errMsg = "-"
+	} else {
+		errMsg = redact.Text(errMsg)
 	}
 	_, _ = fmt.Fprintf(
 		f,

@@ -46,7 +46,7 @@ import 'title_bar.dart';
 const String _kSidebarWidthPref = 'novadrop.sidebar_width';
 const String _kSidebarCollapsedPref = 'novadrop.sidebar_collapsed';
 const String _kLanguageChosenPref = 'novadrop.language_chosen';
-const String _kAppVersion = '1.0.0';
+const String _kAppVersion = '1.0.1';
 
 /// Root desktop window for NovaDrop.
 class MainWindow extends ConsumerStatefulWidget {

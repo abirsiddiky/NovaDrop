@@ -11,6 +11,7 @@ import (
 
 	"novadrop/internal/appdirs"
 	"novadrop/internal/engine"
+	"novadrop/internal/redact"
 	"novadrop/internal/store"
 	"novadrop/internal/torrentsvc"
 	"novadrop/internal/video"
@@ -52,9 +53,22 @@ func (m *Manager) AnalyzeVideo(
 	headers map[string]string,
 	notifyUI bool,
 ) (*video.AnalyzeResult, error) {
-	res, err := video.Analyze(ctx, m.resolvedToolsDir(), pageURL, headers, m.copyToolPaths())
-	if err != nil {
+	if err := engine.ValidateHeaders(headers); err != nil {
 		return nil, err
+	}
+	cleanURL, basicAuth, hadUserinfo, err := engine.ExtractAndStripURLUserinfo(pageURL)
+	if err != nil {
+		return nil, errors.New("video analyze: invalid URL")
+	}
+	if hadUserinfo && basicAuth != "" && headerLookup(headers, "Authorization") == "" {
+		headers = engine.MergeHeaders(headers, map[string]string{"Authorization": basicAuth})
+	}
+	res, err := video.Analyze(ctx, m.resolvedToolsDir(), cleanURL, headers, m.copyToolPaths())
+	if err != nil {
+		return nil, errors.New(redact.Error(err))
+	}
+	if res != nil {
+		res.PageURL = engine.StripURLUserinfo(res.PageURL)
 	}
 	if notifyUI {
 		m.bus.Publish(Event{
@@ -67,9 +81,18 @@ func (m *Manager) AnalyzeVideo(
 
 // StartVideoDownload creates a kind="video" download record and launches yt-dlp.
 func (m *Manager) StartVideoDownload(_ context.Context, req VideoDownloadRequest) (*store.DownloadRecord, error) {
+	if err := engine.ValidateHeaders(req.Headers); err != nil {
+		return nil, fmt.Errorf("video download: %w", err)
+	}
 	resolvedURL, runtimeHeaders := m.resolveVideoRequestHeaders(req.RequestID, req.PageURL, req.Headers)
 	if resolvedURL == "" {
 		return nil, errors.New("video download: pageUrl is required")
+	}
+	if cleanURL, basicAuth, hadUserinfo, err := engine.ExtractAndStripURLUserinfo(resolvedURL); err == nil && cleanURL != "" {
+		resolvedURL = cleanURL
+		if hadUserinfo && basicAuth != "" && headerLookup(runtimeHeaders, "Authorization") == "" {
+			runtimeHeaders = engine.MergeHeaders(runtimeHeaders, map[string]string{"Authorization": basicAuth})
+		}
 	}
 	req.PageURL = resolvedURL
 	if !m.ToolsStatus().YtDlpInstalled {
@@ -116,13 +139,8 @@ func (m *Manager) StartVideoDownload(_ context.Context, req VideoDownloadRequest
 	}
 	fileName = filepath.Base(uniquePath)
 
-	// Persist non-cookie headers in SQLite; keep browser cookies strictly in memory.
-	persistedHeaders := make(map[string]string, len(req.Headers))
-	for k, v := range req.Headers {
-		if !strings.EqualFold(strings.TrimSpace(k), "Cookie") {
-			persistedHeaders[k] = v
-		}
-	}
+	// Persist only non-sensitive headers in SQLite; keep cookies/auth strictly in memory.
+	persistedHeaders, _ := engine.SplitHeaders(req.Headers)
 
 	rec := &store.DownloadRecord{
 		ID:          newID(),
@@ -262,7 +280,7 @@ func (m *Manager) launchVideoRunner(rec store.DownloadRecord, saveDir string) {
 			latest.ETASeconds = -1
 		default:
 			latest.Status = engine.StatusError
-			latest.ErrorMessage = runErr.Error()
+			latest.ErrorMessage = redact.Error(runErr)
 			latest.ETASeconds = -1
 		}
 

@@ -281,6 +281,7 @@ class _CaptureConfirmDialogState extends ConsumerState<CaptureConfirmDialog> {
         await api.addDownload(
           url: widget.request.url,
           headers: hdrs,
+          captureId: widget.request.captureId,
           fileName: _nameCtrl.text.trim(),
           savePath: _saveCtrl.text.trim(),
           category: _category,

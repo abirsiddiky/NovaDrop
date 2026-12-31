@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"novadrop/internal/engine"
 	"novadrop/internal/video"
 )
 
@@ -63,6 +64,12 @@ func (m *Manager) HandleVideoDetected(req VideoDetectedRequest) (VideoDetectedRe
 	if pageURL == "" {
 		return VideoDetectedResponse{}, errors.New("video detected: pageUrl is required")
 	}
+	if cleanURL, basicAuth, hadUserinfo, err := engine.ExtractAndStripURLUserinfo(pageURL); err == nil && cleanURL != "" {
+		pageURL = cleanURL
+		if hadUserinfo && basicAuth != "" {
+			req.Headers = engine.MergeHeaders(map[string]string{"Authorization": basicAuth}, req.Headers)
+		}
+	}
 
 	now := m.nowFunc()
 	m.mu.Lock()
@@ -81,7 +88,7 @@ func (m *Manager) HandleVideoDetected(req VideoDetectedRequest) (VideoDetectedRe
 	}
 
 	reqID := newID()
-	cleanHeaders := make(map[string]string, len(req.Headers))
+	storedHeaders := make(map[string]string, len(req.Headers))
 	cookies := strings.TrimSpace(req.Cookies)
 	for k, v := range req.Headers {
 		k = strings.TrimSpace(k)
@@ -94,7 +101,7 @@ func (m *Manager) HandleVideoDetected(req VideoDetectedRequest) (VideoDetectedRe
 			}
 			continue
 		}
-		cleanHeaders[k] = v
+		storedHeaders[k] = v
 	}
 
 	ev := VideoDetectedEvent{
@@ -106,7 +113,7 @@ func (m *Manager) HandleVideoDetected(req VideoDetectedRequest) (VideoDetectedRe
 
 	m.videoContexts[reqID] = storedVideoContext{
 		event:     ev,
-		headers:   cleanHeaders,
+		headers:   storedHeaders,
 		cookies:   cookies,
 		createdAt: now,
 		expiresAt: now.Add(videoContextTTL),

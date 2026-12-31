@@ -52,6 +52,8 @@ type DownloaderConfig struct {
 	URL               string
 	FilePath          string
 	Headers           map[string]string
+	SensitiveHeaders  map[string]string
+	HeadersSecretID   string
 	MaxConns          int
 	BytesPerSec       int64
 	HostLimits        HostLimitStore
@@ -74,6 +76,8 @@ type DownloaderConfig struct {
 type Downloader struct {
 	mu                 sync.Mutex
 	state              DownloadState
+	sensitiveHeaders   map[string]string
+	redirectDowngraded bool
 	segQueued          []int64
 	segReadDone        []bool
 	client             *http.Client
@@ -115,19 +119,44 @@ func NewDownloader(cfg DownloaderConfig) (*Downloader, error) {
 	if strings.TrimSpace(cfg.FilePath) == "" {
 		return nil, errors.New("new downloader: file path is required")
 	}
+	if err := ValidateHeaders(cfg.Headers); err != nil {
+		return nil, fmt.Errorf("new downloader: %w", err)
+	}
+	if err := ValidateHeaders(cfg.SensitiveHeaders); err != nil {
+		return nil, fmt.Errorf("new downloader: %w", err)
+	}
+	cleanURL, basicAuth, hadUserinfo, err := ExtractAndStripURLUserinfo(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("new downloader: invalid URL: %w", err)
+	}
+	pubHeaders, sensFromHeaders := SplitHeaders(cfg.Headers)
+	sensHeaders := MergeHeaders(sensFromHeaders, cfg.SensitiveHeaders)
+	if hadUserinfo && basicAuth != "" {
+		hasAuth := false
+		for k, v := range sensHeaders {
+			if strings.EqualFold(k, "Authorization") && strings.TrimSpace(v) != "" {
+				hasAuth = true
+				break
+			}
+		}
+		if !hasAuth {
+			sensHeaders = MergeHeaders(sensHeaders, map[string]string{"Authorization": basicAuth})
+		}
+	}
 	maxConns := cfg.MaxConns
 	if maxConns <= 0 {
 		maxConns = defaultMaxConns
 	}
 	state := DownloadState{
-		ID:       cfg.ID,
-		URL:      cfg.URL,
-		FilePath: cfg.FilePath,
-		Headers:  copyHeaders(cfg.Headers),
-		MaxConns: maxConns,
-		Status:   StatusQueued,
+		ID:              cfg.ID,
+		URL:             cleanURL,
+		FilePath:        cfg.FilePath,
+		Headers:         pubHeaders,
+		HeadersSecretID: cfg.HeadersSecretID,
+		MaxConns:        maxConns,
+		Status:          StatusQueued,
 	}
-	return initDownloader(state, cfg), nil
+	return initDownloader(state, sensHeaders, cfg), nil
 }
 
 // NewDownloaderFromState creates a Downloader initialized from a persisted
@@ -142,7 +171,38 @@ func NewDownloaderFromState(state *DownloadState, cfg DownloaderConfig) (*Downlo
 	if strings.TrimSpace(state.FilePath) == "" {
 		return nil, errors.New("new downloader from state: file path is required")
 	}
+	if err := ValidateHeaders(cfg.Headers); err != nil {
+		return nil, fmt.Errorf("new downloader from state: %w", err)
+	}
+	if err := ValidateHeaders(cfg.SensitiveHeaders); err != nil {
+		return nil, fmt.Errorf("new downloader from state: %w", err)
+	}
 	cloned := state.Clone()
+	cleanURL, basicAuth, hadUserinfo, err := ExtractAndStripURLUserinfo(cloned.URL)
+	if err == nil && cleanURL != "" {
+		cloned.URL = cleanURL
+	}
+	cloned.FinalURL = StripURLUserinfo(cloned.FinalURL)
+	pubState, sensState := SplitHeaders(cloned.Headers)
+	pubCfg, sensCfg := SplitHeaders(cfg.Headers)
+	cloned.Headers = MergeHeaders(pubState, pubCfg)
+	if cfg.HeadersSecretID != "" && cloned.HeadersSecretID == "" {
+		cloned.HeadersSecretID = cfg.HeadersSecretID
+	}
+	sensHeaders := MergeHeaders(sensState, sensCfg)
+	sensHeaders = MergeHeaders(sensHeaders, cfg.SensitiveHeaders)
+	if hadUserinfo && basicAuth != "" {
+		hasAuth := false
+		for k, v := range sensHeaders {
+			if strings.EqualFold(k, "Authorization") && strings.TrimSpace(v) != "" {
+				hasAuth = true
+				break
+			}
+		}
+		if !hasAuth {
+			sensHeaders = MergeHeaders(sensHeaders, map[string]string{"Authorization": basicAuth})
+		}
+	}
 	if cloned.MaxConns <= 0 {
 		if cfg.MaxConns > 0 {
 			cloned.MaxConns = cfg.MaxConns
@@ -150,10 +210,10 @@ func NewDownloaderFromState(state *DownloadState, cfg DownloaderConfig) (*Downlo
 			cloned.MaxConns = defaultMaxConns
 		}
 	}
-	return initDownloader(cloned, cfg), nil
+	return initDownloader(cloned, sensHeaders, cfg), nil
 }
 
-func initDownloader(state DownloadState, cfg DownloaderConfig) *Downloader {
+func initDownloader(state DownloadState, sensitiveHeaders map[string]string, cfg DownloaderConfig) *Downloader {
 	hostLimits := cfg.HostLimits
 	if hostLimits == nil {
 		hostLimits = DefaultHostLimitStore()
@@ -162,9 +222,13 @@ func initDownloader(state DownloadState, cfg DownloaderConfig) *Downloader {
 	if retryBase <= 0 {
 		retryBase = defaultRetryBase
 	}
-	client := cfg.HTTPClient
-	if client == nil {
+	var client *http.Client
+	if cfg.HTTPClient == nil {
 		client = newTunedHTTPClient(state.MaxConns)
+	} else {
+		cp := *cfg.HTTPClient
+		cp.CheckRedirect = NewPolicyCheckRedirect(probeMaxRedirects, nil, nil)
+		client = &cp
 	}
 	prealloc := strings.ToLower(strings.TrimSpace(cfg.Preallocate))
 	if prealloc == "" {
@@ -180,6 +244,7 @@ func initDownloader(state DownloadState, cfg DownloaderConfig) *Downloader {
 	}
 	return &Downloader{
 		state:             state,
+		sensitiveHeaders:  copyHeaders(sensitiveHeaders),
 		client:            client,
 		limiter:           NewBandwidthLimiter(cfg.BytesPerSec),
 		hostLimits:        hostLimits,
@@ -213,13 +278,8 @@ func newTunedHTTPClient(maxConns int) *http.Client {
 		ResponseHeaderTimeout: 30 * time.Second,
 	}
 	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= probeMaxRedirects {
-				return fmt.Errorf("stopped after %d redirects", probeMaxRedirects)
-			}
-			return nil
-		},
+		Transport:     transport,
+		CheckRedirect: NewPolicyCheckRedirect(probeMaxRedirects, nil, nil),
 	}
 }
 
@@ -364,7 +424,7 @@ func (d *Downloader) run(ctx context.Context, isResume bool) error {
 	d.speed.reset(time.Now())
 	d.state.Status = StatusDownloading
 	rawURL := d.state.URL
-	headers := copyHeaders(d.state.Headers)
+	headers := MergeHeaders(d.state.Headers, d.sensitiveHeaders)
 	d.firstReqLogged.Store(false)
 	d.firstByteLogged.Store(false)
 	d.firstProgressEmitted.Store(false)
@@ -574,7 +634,8 @@ func (d *Downloader) prepareFilesAndSegments(
 	}
 
 	d.mu.Lock()
-	d.state.FinalURL = probe.FinalURL
+	d.state.FinalURL = StripURLUserinfo(probe.FinalURL)
+	d.redirectDowngraded = probe.RedirectDowngraded
 	d.state.TotalSize = probe.TotalSize
 	d.state.AcceptRanges = probe.AcceptRanges
 	d.state.ETag = probe.ETag
@@ -942,15 +1003,18 @@ func (d *Downloader) runSegment(genCtx context.Context, genCancel context.Cancel
 		if segIdx < len(d.segQueued) && d.segQueued[segIdx] > queuedOff {
 			queuedOff = d.segQueued[segIdx]
 		}
+		originURL := d.state.URL
 		targetURL := d.state.FinalURL
 		if targetURL == "" {
-			targetURL = d.state.URL
+			targetURL = originURL
 		}
 		acceptRanges := d.state.AcceptRanges
 		etag := d.state.ETag
 		lastMod := d.state.LastModified
-		headers := copyHeaders(d.state.Headers)
+		downgraded := d.redirectDowngraded
+		allHeaders := MergeHeaders(d.state.Headers, d.sensitiveHeaders)
 		d.mu.Unlock()
+		headers := FilterHeadersForTarget(originURL, targetURL, allHeaders, downgraded)
 
 		start := seg.Start + queuedOff
 		end := seg.End

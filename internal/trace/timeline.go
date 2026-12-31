@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"novadrop/internal/appdirs"
+	"novadrop/internal/redact"
 )
 
 var (
@@ -101,12 +102,23 @@ func LogAt(tsMs int64, proc, id, stage string, extra map[string]any) {
 	if !Enabled() {
 		return
 	}
+	var safeExtra map[string]any
+	if len(extra) > 0 {
+		safeExtra = make(map[string]any, len(extra))
+		for k, v := range extra {
+			if s, ok := v.(string); ok {
+				safeExtra[k] = redact.Text(s)
+			} else {
+				safeExtra[k] = v
+			}
+		}
+	}
 	rec := lineRecord{
 		TsMs:  tsMs,
 		ID:    id,
 		Stage: stage,
 		Proc:  proc,
-		Extra: extra,
+		Extra: safeExtra,
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {

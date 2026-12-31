@@ -35,6 +35,7 @@ type ProbeResult struct {
 	LastModified               string
 	ContentType                string
 	Method                     string
+	RedirectDowngraded         bool
 }
 
 var defaultProbeTransport = NewSharedTransport(http.ProxyFromEnvironment, 16, true)
@@ -46,12 +47,33 @@ func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 	if strings.TrimSpace(rawURL) == "" {
 		return nil, errors.New("probe: empty URL")
 	}
+	if err := ValidateHeaders(headers); err != nil {
+		return nil, fmt.Errorf("probe: %w", err)
+	}
+	cleanURL, basicAuth, hadUserinfo, err := ExtractAndStripURLUserinfo(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("probe: invalid URL: %w", err)
+	}
+	reqHeaders := copyHeaders(headers)
+	if hadUserinfo && basicAuth != "" {
+		hasAuth := false
+		for k, v := range reqHeaders {
+			if strings.EqualFold(k, "Authorization") && strings.TrimSpace(v) != "" {
+				hasAuth = true
+				break
+			}
+		}
+		if !hasAuth {
+			if reqHeaders == nil {
+				reqHeaders = make(map[string]string)
+			}
+			reqHeaders["Authorization"] = basicAuth
+		}
+	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	probeCtx = trace.WithHTTPTrace(probeCtx, "daemon", traceIDFromContext(ctx))
-
-	httpClient := newProbeClient(client, headers)
 
 	raceCtx, raceCancel := context.WithCancel(probeCtx)
 	defer raceCancel()
@@ -68,12 +90,22 @@ func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 	go func() {
 		headCtx, headCancel := context.WithTimeout(raceCtx, probeHEADTimeout)
 		defer headCancel()
-		res, fallback, err := probeHEAD(headCtx, httpClient, rawURL, headers)
+		var downgraded bool
+		httpClient := newProbeClient(client, reqHeaders, &downgraded)
+		res, fallback, err := probeHEAD(headCtx, httpClient, cleanURL, reqHeaders)
+		if res != nil {
+			res.RedirectDowngraded = downgraded
+		}
 		results <- probeOutcome{res: res, err: err, isHEAD: true, shouldFallback: fallback}
 	}()
 
 	go func() {
-		res, err := probeRangedGET(raceCtx, httpClient, rawURL, headers)
+		var downgraded bool
+		httpClient := newProbeClient(client, reqHeaders, &downgraded)
+		res, err := probeRangedGET(raceCtx, httpClient, cleanURL, reqHeaders)
+		if res != nil {
+			res.RedirectDowngraded = downgraded
+		}
 		results <- probeOutcome{res: res, err: err, isHEAD: false}
 	}()
 
@@ -108,7 +140,7 @@ func Probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 	return nil, formatProbeNetworkError(chosen)
 }
 
-func newProbeClient(base *http.Client, headers map[string]string) *http.Client {
+func newProbeClient(base *http.Client, headers map[string]string, downgraded *bool) *http.Client {
 	var c http.Client
 	if base != nil {
 		c = *base
@@ -118,33 +150,12 @@ func newProbeClient(base *http.Client, headers map[string]string) *http.Client {
 		}
 	}
 
-	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= probeMaxRedirects {
-			return fmt.Errorf("probe: exceeded %d redirects", probeMaxRedirects)
+	c.CheckRedirect = NewPolicyCheckRedirect(probeMaxRedirects, headers, func(req *http.Request, via []*http.Request) {
+		if downgraded != nil && HasSchemeDowngrade(via, req) {
+			*downgraded = true
 		}
-		if len(via) > 0 {
-			applyRedirectHeaders(req, via[len(via)-1], headers)
-		}
-		return nil
-	}
+	})
 	return &c
-}
-
-func applyRedirectHeaders(req, prev *http.Request, headers map[string]string) {
-	sameOrigin := strings.EqualFold(req.URL.Host, prev.URL.Host) &&
-		strings.EqualFold(req.URL.Scheme, prev.URL.Scheme)
-	for k, v := range headers {
-		if v == "" {
-			continue
-		}
-		lk := strings.ToLower(k)
-		if (lk == "cookie" || lk == "authorization") && !sameOrigin {
-			continue
-		}
-		if req.Header.Get(k) == "" {
-			req.Header.Set(k, v)
-		}
-	}
 }
 
 func applyRequestHeaders(req *http.Request, headers map[string]string) {
@@ -178,9 +189,9 @@ func probeHEAD(ctx context.Context, client *http.Client, rawURL string, headers 
 		return nil, false, fmt.Errorf("probe: HEAD returned status %d", resp.StatusCode)
 	}
 
-	finalURL := rawURL
+	finalURL := StripURLUserinfo(rawURL)
 	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = resp.Request.URL.String()
+		finalURL = StripURLUserinfo(resp.Request.URL.String())
 	}
 
 	cdHeader := resp.Header.Get("Content-Disposition")
@@ -216,9 +227,9 @@ func probeRangedGET(ctx context.Context, client *http.Client, rawURL string, hea
 	}
 	_ = resp.Body.Close()
 
-	finalURL := rawURL
+	finalURL := StripURLUserinfo(rawURL)
 	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = resp.Request.URL.String()
+		finalURL = StripURLUserinfo(resp.Request.URL.String())
 	}
 
 	var (

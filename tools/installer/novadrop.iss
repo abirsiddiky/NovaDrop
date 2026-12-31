@@ -3,7 +3,7 @@
 ;   ISCC.exe /DMyAppVersion=1.0.0 /DStageDir=..\..\dist\novadrop-1.0.0 tools\installer\novadrop.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 
 #ifndef StageDir

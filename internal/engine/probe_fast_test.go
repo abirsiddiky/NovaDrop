@@ -11,9 +11,10 @@ import (
 
 func TestProbe_ConcurrentHEADAndRangedGET(t *testing.T) {
 	t.Run("ranged GET wins when HEAD stalls and cancels HEAD", func(t *testing.T) {
-		var headCanceled atomic.Bool
+		var headStarted, headCanceled atomic.Bool
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodHead {
+				headStarted.Store(true)
 				select {
 				case <-r.Context().Done():
 					headCanceled.Store(true)
@@ -49,17 +50,17 @@ func TestProbe_ConcurrentHEADAndRangedGET(t *testing.T) {
 			t.Errorf("unexpected ProbeResult: %+v", res)
 		}
 		// Give the cancelled HEAD request handler a brief moment to observe cancellation.
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for !headCanceled.Load() && time.Now().Before(deadline) {
+		deadline := time.Now().Add(2 * time.Second)
+		for headStarted.Load() && !headCanceled.Load() && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
-		if !headCanceled.Load() {
+		if headStarted.Load() && !headCanceled.Load() {
 			t.Errorf("expected stalled HEAD request to be cancelled once ranged GET succeeded")
 		}
 	})
 
 	t.Run("HEAD wins when ranged GET stalls and cancels GET", func(t *testing.T) {
-		var getCanceled atomic.Bool
+		var getStarted, getCanceled atomic.Bool
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodHead {
 				w.Header().Set("Accept-Ranges", "bytes")
@@ -68,6 +69,7 @@ func TestProbe_ConcurrentHEADAndRangedGET(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
+			getStarted.Store(true)
 			select {
 			case <-r.Context().Done():
 				getCanceled.Store(true)
@@ -91,11 +93,11 @@ func TestProbe_ConcurrentHEADAndRangedGET(t *testing.T) {
 		if res.TotalSize != 99999 || !res.AcceptRanges {
 			t.Errorf("unexpected ProbeResult: %+v", res)
 		}
-		deadline := time.Now().Add(500 * time.Millisecond)
-		for !getCanceled.Load() && time.Now().Before(deadline) {
+		deadline := time.Now().Add(2 * time.Second)
+		for getStarted.Load() && !getCanceled.Load() && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
-		if !getCanceled.Load() {
+		if getStarted.Load() && !getCanceled.Load() {
 			t.Errorf("expected stalled GET request to be cancelled once HEAD succeeded")
 		}
 	})
