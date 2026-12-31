@@ -383,7 +383,8 @@ func TestCanaryNoPlaintextLeakAcrossAllFlows(t *testing.T) {
 		t.Fatalf("POST /video/detected = %d: %s", resp.StatusCode, raw)
 	}
 
-	// 5. Missing secret error test: create a download whose secret was deleted -> Resume yields exact message.
+	// 5. Missing secret error test: remove the secret (and restart daemon so
+	// non-Windows in-memory secrets are also cleared) -> Resume yields exact message.
 	pausedRec, err := st.GetDownload("dl-100-paused")
 	if err != nil {
 		t.Fatalf("GetDownload(dl-100-paused): %v", err)
@@ -392,6 +393,34 @@ func TestCanaryNoPlaintextLeakAcrossAllFlows(t *testing.T) {
 		t.Fatalf("expected dl-100-paused to have HeadersSecretID after scrub")
 	}
 	_ = st.DeleteSecretBlob(pausedRec.HeadersSecretID)
+
+	// Restart daemon to simulate a real restart (clears in-memory secrets on !windows).
+	_ = wsConn.Close()
+	<-wsDone
+	closeDaemon()
+	st, mgr, ts, token = startDaemon()
+	closedDaemon = false
+
+	// Reconnect WS client for the restarted daemon.
+	wsURL = "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/events?token=" + token
+	wsConn, _, err = websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("WS redial: %v", err)
+	}
+	wsDone = make(chan struct{})
+	go func() {
+		defer close(wsDone)
+		for {
+			_, msg, err := wsConn.ReadMessage()
+			if err != nil {
+				return
+			}
+			wsMu.Lock()
+			wsFrames = append(wsFrames, string(msg))
+			wsMu.Unlock()
+		}
+	}()
+
 	doReq(http.MethodPost, "/api/v1/downloads/dl-100-paused/resume", nil)
 	deadline = time.Now().Add(5 * time.Second)
 	var missingErrMsg string
