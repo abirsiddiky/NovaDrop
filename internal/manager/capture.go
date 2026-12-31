@@ -10,6 +10,7 @@ import (
 
 	"novadrop/internal/appdirs"
 	"novadrop/internal/engine"
+	"novadrop/internal/redact"
 	"novadrop/internal/store"
 	"novadrop/internal/trace"
 )
@@ -176,6 +177,26 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 	if strings.TrimSpace(req.CaptureID) == "" {
 		req.CaptureID = newID()
 	}
+
+	// Strip URL userinfo and keep all sensitive headers strictly in daemon memory
+	// keyed by captureId (never sent over WebSocket to the UI).
+	cleanURL, basicAuth, hadUserinfo, _ := engine.ExtractAndStripURLUserinfo(req.URL)
+	if cleanURL != "" {
+		req.URL = cleanURL
+	}
+	req.FinalURL = engine.StripURLUserinfo(req.FinalURL)
+	req.Referer = engine.StripURLUserinfo(req.Referer)
+
+	pubHeaders, sensHeaders := engine.SplitHeaders(req.Headers)
+	if hadUserinfo && basicAuth != "" && headerLookup(sensHeaders, "Authorization") == "" {
+		sensHeaders = engine.MergeHeaders(sensHeaders, map[string]string{"Authorization": basicAuth})
+	}
+	if len(sensHeaders) > 0 {
+		m.storeCaptureSecrets(req.CaptureID, sensHeaders)
+	}
+	fullHeaders := engine.MergeHeaders(pubHeaders, sensHeaders)
+	req.Headers = pubHeaders
+
 	trace.Log("daemon", req.CaptureID, "capture_recv", map[string]any{
 		"host": trace.SafeHost(req.URL),
 	})
@@ -225,10 +246,10 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 	// Enrich asynchronously with a real HTTP Probe so the dialog opens
 	// immediately and smoothly receives Content-Disposition, redirects, and size.
 	m.wg.Add(1)
-	go func(orig CaptureRequest, extFileName string, settings store.Settings) {
+	go func(orig CaptureRequest, extFileName string, probeHeaders map[string]string, settings store.Settings) {
 		defer m.wg.Done()
-		m.enrichCaptureAsync(orig, extFileName, settings)
-	}(req, rawExtFileName, cfg)
+		m.enrichCaptureAsync(orig, extFileName, probeHeaders, settings)
+	}(req, rawExtFileName, fullHeaders, cfg)
 
 	return CaptureResponse{
 		Action:    "handled",
@@ -236,12 +257,12 @@ func (m *Manager) HandleCapture(req CaptureRequest) CaptureResponse {
 	}
 }
 
-func (m *Manager) enrichCaptureAsync(req CaptureRequest, rawExtFileName string, cfg store.Settings) {
+func (m *Manager) enrichCaptureAsync(req CaptureRequest, rawExtFileName string, probeHeaders map[string]string, cfg store.Settings) {
 	probeCtx, cancel := context.WithTimeout(m.ctx, captureProbeTimeout)
 	defer cancel()
 
-	headers := make(map[string]string, len(req.Headers)+2)
-	for k, v := range req.Headers {
+	headers := make(map[string]string, len(probeHeaders)+2)
+	for k, v := range probeHeaders {
 		headers[k] = v
 	}
 	if req.Referer != "" && headerLookup(headers, "Referer") == "" {
@@ -267,13 +288,14 @@ func (m *Manager) enrichCaptureAsync(req CaptureRequest, rawExtFileName string, 
 		})
 		update = CaptureUpdate{
 			CaptureID:  req.CaptureID,
-			FinalURL:   targetURL,
+			FinalURL:   engine.StripURLUserinfo(targetURL),
 			FileName:   fallbackName,
 			TotalSize:  req.Size,
 			Category:   appdirs.CategoryFor(fallbackName),
-			ProbeError: err.Error(),
+			ProbeError: redact.Error(err),
 		}
 	} else {
+		probe.FinalURL = engine.StripURLUserinfo(probe.FinalURL)
 		mimeType := strings.TrimSpace(probe.ContentType)
 		if mimeType == "" {
 			mimeType = req.Mime

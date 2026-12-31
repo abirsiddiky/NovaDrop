@@ -18,6 +18,7 @@ tools/brand/node_modules/
 
 # Runtime data, databases, downloads, and logs
 *.db
+!internal/store/testdata/*.db
 *.db-wal
 *.db-shm
 *.part
@@ -32,6 +33,8 @@ daemon.json
 *.pfx
 
 # Local dev artifacts & editor/agent folders
+GEMINI.md
+RELEASE_NOTES_*.md
 docs/dev/
 docs/screenshots/
 .claude/

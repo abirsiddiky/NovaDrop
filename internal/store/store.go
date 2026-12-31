@@ -177,6 +177,24 @@ var migrations = []migration{
 			return nil
 		},
 	},
+	{
+		// Migration 3: add protected secrets table and downloads.headers_secret_id.
+		version: 3,
+		run: func(tx *sql.Tx) error {
+			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS secrets (
+				id TEXT PRIMARY KEY,
+				scope TEXT NOT NULL,
+				blob BLOB NOT NULL,
+				created_at TEXT NOT NULL
+			);`); err != nil {
+				return err
+			}
+			if err := addColumnIfMissing(tx, "downloads", "headers_secret_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+			return nil
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest defined migration number.
@@ -455,12 +473,12 @@ func (s *Store) CreateDownload(d *DownloadRecord) error {
 		INSERT INTO downloads (
 			id, kind, url, final_url, file_path, file_name, category,
 			total_size, downloaded, status, created_at, finished_at, last_try_at,
-			description, referer, user_agent, headers_json, max_conns, speed_limit,
+			description, referer, user_agent, headers_json, headers_secret_id, max_conns, speed_limit,
 			queue_id, error_message
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.Kind, d.URL, d.FinalURL, d.FilePath, d.FileName, d.Category,
 		d.TotalSize, d.Downloaded, d.Status, d.CreatedAt, d.FinishedAt, d.LastTryAt,
-		d.Description, d.Referer, d.UserAgent, headersJSON, d.MaxConns, d.SpeedLimit,
+		d.Description, d.Referer, d.UserAgent, headersJSON, d.HeadersSecretID, d.MaxConns, d.SpeedLimit,
 		d.QueueID, d.ErrorMessage,
 	)
 	if err != nil {
@@ -482,12 +500,12 @@ func (s *Store) UpdateDownload(d *DownloadRecord) error {
 		UPDATE downloads SET
 			kind = ?, url = ?, final_url = ?, file_path = ?, file_name = ?, category = ?,
 			total_size = ?, downloaded = ?, status = ?, finished_at = ?, last_try_at = ?,
-			description = ?, referer = ?, user_agent = ?, headers_json = ?, max_conns = ?,
-			speed_limit = ?, queue_id = ?, error_message = ?
+			description = ?, referer = ?, user_agent = ?, headers_json = ?, headers_secret_id = ?,
+			max_conns = ?, speed_limit = ?, queue_id = ?, error_message = ?
 		WHERE id = ?`,
 		d.Kind, d.URL, d.FinalURL, d.FilePath, d.FileName, d.Category,
 		d.TotalSize, d.Downloaded, d.Status, d.FinishedAt, d.LastTryAt,
-		d.Description, d.Referer, d.UserAgent, headersJSON, d.MaxConns,
+		d.Description, d.Referer, d.UserAgent, headersJSON, d.HeadersSecretID, d.MaxConns,
 		d.SpeedLimit, d.QueueID, d.ErrorMessage, d.ID,
 	)
 	if err != nil {
@@ -546,7 +564,7 @@ func (s *Store) GetDownload(id string) (*DownloadRecord, error) {
 	row := s.db.QueryRow(`
 		SELECT id, kind, url, final_url, file_path, file_name, category,
 		       total_size, downloaded, status, created_at, finished_at, last_try_at,
-		       description, referer, user_agent, headers_json, max_conns, speed_limit,
+		       description, referer, user_agent, headers_json, headers_secret_id, max_conns, speed_limit,
 		       queue_id, error_message
 		FROM downloads WHERE id = ?`, id)
 	rec, err := scanDownload(row)
@@ -564,7 +582,7 @@ func (s *Store) ListDownloads(filter DownloadFilter) ([]DownloadRecord, error) {
 	query := `
 		SELECT id, kind, url, final_url, file_path, file_name, category,
 		       total_size, downloaded, status, created_at, finished_at, last_try_at,
-		       description, referer, user_agent, headers_json, max_conns, speed_limit,
+		       description, referer, user_agent, headers_json, headers_secret_id, max_conns, speed_limit,
 		       queue_id, error_message
 		FROM downloads`
 
@@ -635,7 +653,7 @@ func (s *Store) FindUnfinishedByFinalURL(finalURL string) (*DownloadRecord, erro
 	row := s.db.QueryRow(`
 		SELECT id, kind, url, final_url, file_path, file_name, category,
 		       total_size, downloaded, status, created_at, finished_at, last_try_at,
-		       description, referer, user_agent, headers_json, max_conns, speed_limit,
+		       description, referer, user_agent, headers_json, headers_secret_id, max_conns, speed_limit,
 		       queue_id, error_message
 		FROM downloads
 		WHERE (final_url = ? OR (final_url = '' AND url = ?))
@@ -874,6 +892,7 @@ func (s *Store) SaveSettings(cfg Settings) error {
 	if err := json.Unmarshal(blob, &fields); err != nil {
 		return fmt.Errorf("store: unmarshal settings map: %w", err)
 	}
+	delete(fields, "proxyHasAuth")
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -923,6 +942,79 @@ func (s *Store) SetHostLimit(host string, limit int) {
 	)
 }
 
+// PutSecretBlob inserts or replaces a sealed secret blob in the secrets table.
+func (s *Store) PutSecretBlob(id, scope string, blob []byte, createdAt string) error {
+	if s == nil || s.db == nil {
+		return errors.New("store: database not open")
+	}
+	if createdAt == "" {
+		createdAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO secrets (id, scope, blob, created_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET scope = excluded.scope, blob = excluded.blob, created_at = excluded.created_at`,
+		id, scope, blob, createdAt,
+	)
+	if err != nil {
+		return fmt.Errorf("store: put secret: %w", err)
+	}
+	return nil
+}
+
+// GetSecretBlob retrieves a sealed secret blob and its scope by ID.
+func (s *Store) GetSecretBlob(id string) (string, []byte, error) {
+	if s == nil || s.db == nil {
+		return "", nil, errors.New("store: database not open")
+	}
+	var (
+		scope string
+		blob  []byte
+	)
+	err := s.db.QueryRow(`SELECT scope, blob FROM secrets WHERE id = ?`, id).Scan(&scope, &blob)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("store: get secret: %w", err)
+	}
+	return scope, blob, nil
+}
+
+// DeleteSecretBlob removes a secret blob by ID (no error if already absent).
+func (s *Store) DeleteSecretBlob(id string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	if _, err := s.db.Exec(`DELETE FROM secrets WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("store: delete secret: %w", err)
+	}
+	return nil
+}
+
+// EnableSecureDelete turns on SQLite PRAGMA secure_delete=ON so overwritten
+// pages and deleted values are zeroed in-place.
+func (s *Store) EnableSecureDelete() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`PRAGMA secure_delete = ON;`)
+	return err
+}
+
+// CheckpointAndVacuum flushes and truncates the WAL and rebuilds the database
+// file so previously deleted plaintext pages do not remain on disk.
+func (s *Store) CheckpointAndVacuum() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
+	if _, err := s.db.Exec(`VACUUM;`); err != nil {
+		return fmt.Errorf("store: vacuum: %w", err)
+	}
+	_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
+	return nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -935,7 +1027,7 @@ func scanDownload(sc rowScanner) (*DownloadRecord, error) {
 	err := sc.Scan(
 		&d.ID, &d.Kind, &d.URL, &d.FinalURL, &d.FilePath, &d.FileName, &d.Category,
 		&d.TotalSize, &d.Downloaded, &d.Status, &d.CreatedAt, &d.FinishedAt, &d.LastTryAt,
-		&d.Description, &d.Referer, &d.UserAgent, &headersJSON, &d.MaxConns, &d.SpeedLimit,
+		&d.Description, &d.Referer, &d.UserAgent, &headersJSON, &d.HeadersSecretID, &d.MaxConns, &d.SpeedLimit,
 		&d.QueueID, &d.ErrorMessage,
 	)
 	if err != nil {

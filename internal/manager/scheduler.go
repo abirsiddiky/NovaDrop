@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"novadrop/internal/redact"
 	"novadrop/internal/store"
 )
 
@@ -176,7 +177,7 @@ func (m *Manager) CancelFinishAction(queueID string) bool {
 func (m *Manager) emitLog(level, queueID, action, message string, cancelable bool, countdownSeconds int) {
 	payload := map[string]any{
 		"level":     level,
-		"message":   message,
+		"message":   redact.Text(message),
 		"timestamp": m.nowFunc().UTC().Format(time.RFC3339),
 	}
 	if queueID != "" {

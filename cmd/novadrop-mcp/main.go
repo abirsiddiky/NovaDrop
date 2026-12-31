@@ -25,7 +25,7 @@ import (
 )
 
 // version is injected at release build time via -ldflags "-X main.version=...".
-var version = "1.0.0"
+var version = "1.0.1"
 
 // daemonInfo mirrors the JSON file written by novadropd on startup.
 type daemonInfo struct {

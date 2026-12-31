@@ -43,7 +43,13 @@ func SaveStateWithSync(path string, state *DownloadState, doSync bool) error {
 		return fmt.Errorf("save state: create dir: %w", err)
 	}
 
-	data, err := json.MarshalIndent(state, "", "  ")
+	// Never persist sensitive headers or URL userinfo in .novadrop sidecars.
+	safeState := state.Clone()
+	safeState.URL = StripURLUserinfo(safeState.URL)
+	safeState.FinalURL = StripURLUserinfo(safeState.FinalURL)
+	safeState.Headers, _ = SplitHeaders(safeState.Headers)
+
+	data, err := json.MarshalIndent(&safeState, "", "  ")
 	if err != nil {
 		return fmt.Errorf("save state: marshal json: %w", err)
 	}

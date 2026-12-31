@@ -137,7 +137,7 @@ func (m *Manager) StartToolsInstall(requested []string) (video.ToolInstallJob, v
 	go func() {
 		defer m.wg.Done()
 		defer cancel()
-		m.runToolsInstallJob(jobCtx, job.ID, queue, toolsDir, cfg.Proxy)
+		m.runToolsInstallJob(jobCtx, job.ID, queue, toolsDir, m.runtimeProxyString(cfg))
 	}()
 
 	return job, initialStatus

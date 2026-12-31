@@ -73,20 +73,22 @@ func (s Segment) WriteOffset() int64 {
 
 // DownloadState holds the serializable state of a download persisted to its
 // .novadrop sidecar file. While active, access must be synchronized by the
-// Downloader mutex.
+// Downloader mutex. Sensitive headers are never persisted here; only their
+// secret store reference ID is stored.
 type DownloadState struct {
-	ID           string            `json:"id"`
-	URL          string            `json:"url"`
-	FinalURL     string            `json:"finalUrl"`
-	FilePath     string            `json:"filePath"`
-	TotalSize    int64             `json:"totalSize"`
-	AcceptRanges bool              `json:"acceptRanges"`
-	ETag         string            `json:"etag,omitempty"`
-	LastModified string            `json:"lastModified,omitempty"`
-	Headers      map[string]string `json:"headers,omitempty"`
-	Segments     []Segment         `json:"segments"`
-	MaxConns     int               `json:"maxConns"`
-	Status       string            `json:"status"`
+	ID              string            `json:"id"`
+	URL             string            `json:"url"`
+	FinalURL        string            `json:"finalUrl"`
+	FilePath        string            `json:"filePath"`
+	TotalSize       int64             `json:"totalSize"`
+	AcceptRanges    bool              `json:"acceptRanges"`
+	ETag            string            `json:"etag,omitempty"`
+	LastModified    string            `json:"lastModified,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	HeadersSecretID string            `json:"headersSecretId,omitempty"`
+	Segments        []Segment         `json:"segments"`
+	MaxConns        int               `json:"maxConns"`
+	Status          string            `json:"status"`
 }
 
 // Clone returns a deep copy of DownloadState safe to inspect without holding a lock.

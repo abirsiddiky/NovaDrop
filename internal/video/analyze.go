@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"novadrop/internal/engine"
 )
 
 // ErrDRMProtected is returned when yt-dlp reports or metadata indicates DRM.
@@ -404,23 +406,47 @@ func writeTempNetscapeCookies(rawURL, cookieInput string) (string, error) {
 	path := tmp.Name()
 	_ = tmp.Chmod(0o600)
 
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		_ = tmp.Close()
+		_ = os.Remove(path)
+		return "", errors.New("invalid URL for cookies")
+	}
+	pageHost := strings.ToLower(u.Hostname())
+
 	var content string
-	// Support raw Netscape cookie jar text directly in addition to HTTP Cookie headers.
+	// Support raw Netscape cookie jar text directly in addition to HTTP Cookie headers,
+	// filtering strictly to cookies whose domain belongs to the page URL's domain.
 	if strings.HasPrefix(cookieInput, "# Netscape HTTP Cookie File") ||
 		strings.Contains(cookieInput, "\t") {
-		if strings.HasPrefix(cookieInput, "# Netscape HTTP Cookie File") {
-			content = cookieInput + "\n"
-		} else {
-			content = "# Netscape HTTP Cookie File\n" + cookieInput + "\n"
+		var b strings.Builder
+		b.WriteString("# Netscape HTTP Cookie File\n")
+		kept := 0
+		for _, rawLine := range strings.Split(strings.ReplaceAll(cookieInput, "\r\n", "\n"), "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			fields := strings.Split(line, "\t")
+			if len(fields) < 7 {
+				continue
+			}
+			cookieDomain := strings.TrimSpace(fields[0])
+			if !engine.CookieDomainMatchesPage(cookieDomain, pageHost) {
+				continue
+			}
+			b.WriteString(line)
+			b.WriteByte('\n')
+			kept++
 		}
-	} else {
-		u, err := url.Parse(rawURL)
-		if err != nil || u.Hostname() == "" {
+		if kept == 0 {
 			_ = tmp.Close()
 			_ = os.Remove(path)
-			return "", errors.New("invalid URL for cookies")
+			return "", errors.New("no matching cookies for page domain")
 		}
-		host := strings.ToLower(u.Hostname())
+		content = b.String()
+	} else {
+		host := pageHost
 		// Use base wildcard domain for common multi-subdomain video hosts
 		// (e.g. www.facebook.com -> .facebook.com, www.youtube.com -> .youtube.com)
 		// so Python's http.cookiejar sends cookies to mobile/CDN/API subdomains too.
@@ -442,12 +468,14 @@ func writeTempNetscapeCookies(rawURL, cookieInput string) (string, error) {
 		b.WriteString("# Netscape HTTP Cookie File\n")
 		for _, pair := range strings.Split(cookieInput, ";") {
 			k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
-			if !ok || strings.TrimSpace(k) == "" {
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			if !ok || k == "" || strings.ContainsAny(k, "\r\n\t") || strings.ContainsAny(v, "\r\n\t") {
 				continue
 			}
 			// Netscape / Python http.cookiejar invariant: column 2 (domain_specified)
 			// MUST equal domain.startswith(".").
-			fmt.Fprintf(&b, "%s\t%s\t/\t%s\t0\t%s\t%s\n", host, includeSubdomains, secure, strings.TrimSpace(k), strings.TrimSpace(v))
+			fmt.Fprintf(&b, "%s\t%s\t/\t%s\t0\t%s\t%s\n", host, includeSubdomains, secure, k, v)
 		}
 		content = b.String()
 	}

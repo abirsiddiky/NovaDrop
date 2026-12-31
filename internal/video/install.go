@@ -19,6 +19,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"novadrop/internal/engine"
+	"novadrop/internal/redact"
 )
 
 const (
@@ -66,7 +69,10 @@ func (o DownloadOptions) withDefaults() DownloadOptions {
 func buildToolHTTPClient(opts DownloadOptions) *http.Client {
 	opts = opts.withDefaults()
 	if opts.Transport != nil {
-		return &http.Client{Transport: opts.Transport}
+		return &http.Client{
+			Transport:     opts.Transport,
+			CheckRedirect: engine.NewPolicyCheckRedirect(10, nil, nil),
+		}
 	}
 
 	dialer := &net.Dialer{
@@ -101,7 +107,10 @@ func buildToolHTTPClient(opts DownloadOptions) *http.Client {
 		IdleConnTimeout:       60 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}
-	return &http.Client{Transport: tr}
+	return &http.Client{
+		Transport:     tr,
+		CheckRedirect: engine.NewPolicyCheckRedirect(10, nil, nil),
+	}
 }
 
 // downloadWithProgress downloads rawURL to destFile with a 15s connect timeout,
@@ -402,13 +411,13 @@ func formatDownloadError(rawURL string, err error, stallTimeout time.Duration) e
 		if netErr.Timeout() {
 			return fmt.Errorf("Cannot reach %s (timeout after %d s). Check your internet connection or proxy.", host, sec)
 		}
-		return fmt.Errorf("Cannot reach %s (%v). Check your internet connection or proxy.", host, err)
+		return fmt.Errorf("Cannot reach %s (%s). Check your internet connection or proxy.", host, redact.Error(err))
 	}
 	var httpErr httpStatusError
 	if errors.As(err, &httpErr) {
 		return fmt.Errorf("%s returned HTTP %d. Please try again later.", host, httpErr.status)
 	}
-	return fmt.Errorf("Download from %s failed: %w", host, err)
+	return fmt.Errorf("Download from %s failed: %s", host, redact.Error(err))
 }
 
 func fetchNamedSHA256Opts(

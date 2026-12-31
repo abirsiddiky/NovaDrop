@@ -37,7 +37,7 @@ func TestStore_FreshDBGetsFullSchema(t *testing.T) {
 		"id", "kind", "url", "final_url", "file_path", "file_name", "category",
 		"total_size", "downloaded", "status", "created_at", "finished_at",
 		"last_try_at", "description", "referer", "user_agent", "headers_json",
-		"max_conns", "speed_limit", "queue_id", "error_message",
+		"headers_secret_id", "max_conns", "speed_limit", "queue_id", "error_message",
 	}
 	gotCols := tableColumns(t, st.db, "downloads")
 	for _, col := range wantCols {
@@ -47,7 +47,7 @@ func TestStore_FreshDBGetsFullSchema(t *testing.T) {
 	}
 
 	// Verify required tables exist and default Main queue is seeded.
-	for _, tbl := range []string{"downloads", "queues", "settings", "host_limits"} {
+	for _, tbl := range []string{"downloads", "queues", "settings", "host_limits", "secrets"} {
 		if len(tableColumns(t, st.db, tbl)) == 0 {
 			t.Errorf("expected table %q to exist", tbl)
 		}
@@ -394,6 +394,79 @@ func TestStore_HostLimitStore(t *testing.T) {
 	got, ok = hls.GetHostLimit("cdn.example.com")
 	if !ok || got != 4 {
 		t.Fatalf("updated GetHostLimit = (%d, %v), want (4, true)", got, ok)
+	}
+}
+
+func TestStore_MigrateFrom100Fixture(t *testing.T) {
+	fixturePath := filepath.Join("testdata", "novadrop-1.0.0.db")
+	raw, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read 1.0.0 fixture %s: %v", fixturePath, err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "novadrop.db")
+	if err := os.WriteFile(copyPath, raw, 0o600); err != nil {
+		t.Fatalf("copy fixture: %v", err)
+	}
+
+	st, err := Open(copyPath)
+	if err != nil {
+		t.Fatalf("Open(1.0.0 fixture): %v", err)
+	}
+	defer st.Close()
+
+	if warn := st.RecoveryWarning(); warn != "" {
+		t.Fatalf("unexpected recovery warning migrating 1.0.0 fixture: %s", warn)
+	}
+	ver, err := st.SchemaVersion()
+	if err != nil {
+		t.Fatalf("SchemaVersion: %v", err)
+	}
+	if ver != 3 {
+		t.Fatalf("SchemaVersion = %d, want 3", ver)
+	}
+
+	if len(tableColumns(t, st.db, "secrets")) == 0 {
+		t.Fatal("expected secrets table after migration v3")
+	}
+	if !tableColumns(t, st.db, "downloads")["headers_secret_id"] {
+		t.Fatal("expected downloads.headers_secret_id after migration v3")
+	}
+
+	dl, err := st.GetDownload("dl-100-paused")
+	if err != nil {
+		t.Fatalf("GetDownload(dl-100-paused): %v", err)
+	}
+	if dl.FileName != "archive.zip" || dl.Downloaded != 524288 || dl.Headers["X-Custom"] != "keep-v100" {
+		t.Fatalf("paused download altered during migration: %+v", dl)
+	}
+	if dl.Headers["Authorization"] != "Bearer CANARY-AUTH-7f3a" || dl.Headers["Cookie"] != "sid=CANARY-COOKIE-91bc" {
+		t.Fatalf("expected original headers intact prior to scrub: %+v", dl.Headers)
+	}
+
+	cfg, err := st.LoadSettings("/dl")
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if cfg.Theme != "dark" || cfg.MaxConnsDefault != 6 {
+		t.Fatalf("settings lost during migration: %+v", cfg)
+	}
+	if !strings.Contains(cfg.Proxy, "proxy.example.test:8080") {
+		t.Fatalf("proxy setting lost during migration: %q", cfg.Proxy)
+	}
+
+	// Verify secret blob CRUD works on the migrated DB.
+	if err := st.PutSecretBlob("sec_test", "test", []byte{1, 2, 3, 4}, "2026-10-02T00:00:00Z"); err != nil {
+		t.Fatalf("PutSecretBlob: %v", err)
+	}
+	scope, blob, err := st.GetSecretBlob("sec_test")
+	if err != nil || scope != "test" || len(blob) != 4 {
+		t.Fatalf("GetSecretBlob = (%q, %v, %v)", scope, blob, err)
+	}
+	if err := st.DeleteSecretBlob("sec_test"); err != nil {
+		t.Fatalf("DeleteSecretBlob: %v", err)
+	}
+	if _, _, err := st.GetSecretBlob("sec_test"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetSecretBlob after delete = %v, want ErrNotFound", err)
 	}
 }
 

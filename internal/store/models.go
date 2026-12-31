@@ -48,10 +48,11 @@ type DownloadRecord struct {
 	FinishedAt   string            `json:"finishedAt"`
 	LastTryAt    string            `json:"lastTryAt"`
 	Description  string            `json:"description"`
-	Referer      string            `json:"-"`
-	UserAgent    string            `json:"-"`
-	Headers      map[string]string `json:"-"`
-	MaxConns     int               `json:"maxConns"`
+	Referer         string            `json:"-"`
+	UserAgent       string            `json:"-"`
+	Headers         map[string]string `json:"-"`
+	HeadersSecretID string            `json:"-"`
+	MaxConns        int               `json:"maxConns"`
 	SpeedLimit   int64             `json:"speedLimit,omitempty"`
 	QueueID      string            `json:"queueId"`
 	ErrorMessage string            `json:"errorMessage"`
@@ -96,6 +97,7 @@ type Settings struct {
 	KeepDaemonRunning           bool              `json:"keepDaemonRunning"`
 	CategoryDirs                map[string]string `json:"categoryDirs"`
 	Proxy                       string            `json:"proxy"` // none | system | host:port / proxy URL
+	ProxyHasAuth                bool              `json:"proxyHasAuth"`
 	UserAgent                   string            `json:"userAgent"`
 	Theme                       string            `json:"theme"` // system | light | dark
 	Language                    string            `json:"language"`

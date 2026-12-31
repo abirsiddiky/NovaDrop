@@ -27,11 +27,12 @@ import (
 	"novadrop/internal/appdirs"
 	"novadrop/internal/devdiag"
 	"novadrop/internal/manager"
+	"novadrop/internal/redact"
 	"novadrop/internal/store"
 )
 
 // version is injected at build time via -ldflags "-X main.version=...".
-var version = "1.0.0"
+var version = "1.0.1"
 
 var errInstanceAlreadyRunning = errors.New("novadropd is already running")
 
@@ -150,7 +151,9 @@ func main() {
 		VideoUILauncher: videoUILauncher,
 		OnExitApp:       triggerShutdown,
 		StartupWarnings: startupWarnings,
-		Logf:            logger.Printf,
+		Logf: func(format string, args ...any) {
+			logger.Printf("%s", redact.Text(fmt.Sprintf(format, args...)))
+		},
 	})
 	if err != nil {
 		failExit(logger, "cannot start manager: %v", err)

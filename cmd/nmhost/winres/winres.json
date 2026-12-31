@@ -9,7 +9,7 @@
       "0409": {
         "identity": {
           "name": "NovaDrop.NMHost",
-          "version": "1.0.0.0"
+          "version": "1.0.1.0"
         },
         "description": "NovaDrop Browser Native Messaging Host",
         "minimum-os": "win10",
@@ -22,19 +22,19 @@
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "1.0.0.0",
-          "product_version": "1.0.0.0"
+          "file_version": "1.0.1.0",
+          "product_version": "1.0.1.0"
         },
         "info": {
           "0409": {
             "CompanyName": "NovaDrop Contributors",
             "FileDescription": "NovaDrop Browser Native Messaging Host",
-            "FileVersion": "1.0.0",
+            "FileVersion": "1.0.1",
             "InternalName": "nmhost",
             "LegalCopyright": "Copyright (C) 2026 NovaDrop Contributors",
             "OriginalFilename": "nmhost.exe",
             "ProductName": "NovaDrop",
-            "ProductVersion": "1.0.0"
+            "ProductVersion": "1.0.1"
           }
         }
       }

@@ -18,6 +18,8 @@ import (
 
 	"novadrop/internal/appdirs"
 	"novadrop/internal/engine"
+	"novadrop/internal/redact"
+	"novadrop/internal/secrets"
 	"novadrop/internal/store"
 	"novadrop/internal/torrentsvc"
 	"novadrop/internal/trace"
@@ -64,6 +66,7 @@ type ProbeResponse struct {
 type AddRequest struct {
 	URL            string            `json:"url"`
 	Headers        map[string]string `json:"headers,omitempty"`
+	CaptureID      string            `json:"captureId,omitempty"`
 	FileName       string            `json:"fileName,omitempty"`
 	SavePath       string            `json:"savePath,omitempty"`
 	Category       string            `json:"category,omitempty"`
@@ -117,6 +120,7 @@ type activeDownload struct {
 // limits, capture requests, and real-time event fan-out.
 type Manager struct {
 	store                   *store.Store
+	secrets                 *secrets.Store
 	bus                     *EventBus
 	torrentMu               sync.Mutex
 	torrentSvc              *torrentsvc.Service
@@ -146,9 +150,12 @@ type Manager struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu               sync.Mutex
-	settings         store.Settings
-	active           map[string]*activeDownload
+	mu                      sync.Mutex
+	settings                store.Settings
+	proxyHasAuth            bool
+	proxyAuthHost           string
+	captureSecrets          map[string]captureSecretEntry
+	active                  map[string]*activeDownload
 	activeVideos     map[string]*activeVideoDownload
 	activeTorrents   map[string]*activeTorrentMetrics
 	wantStart        map[string]bool
@@ -221,6 +228,7 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		store:                   st,
+		secrets:                 secrets.NewStore(st),
 		bus:                     NewEventBus(),
 		disableTorrentDiscovery: cfg.DisableTorrentDiscovery,
 		dataDir:                 dataDir,
@@ -246,6 +254,7 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 		ctx:                     ctx,
 		cancel:                  cancel,
 		settings:                settings,
+		captureSecrets:          make(map[string]captureSecretEntry),
 		active:                  make(map[string]*activeDownload),
 		activeVideos:            make(map[string]*activeVideoDownload),
 		activeTorrents:          make(map[string]*activeTorrentMetrics),
@@ -271,6 +280,7 @@ func New(st *store.Store, cfg Config) (*Manager, error) {
 
 	m.loadExtensionPresence()
 	m.loadToolPaths()
+	m.scrubLegacyData()
 
 	for _, w := range cfg.StartupWarnings {
 		if msg := strings.TrimSpace(w); msg != "" {
@@ -336,11 +346,12 @@ func (m *Manager) normalizeStartupDownloads() error {
 	for i := range downloads {
 		d := downloads[i]
 		if d.Status == engine.StatusCancelled || d.Status == engine.StatusCancelling || d.Status == "canceled" {
+			m.deleteDownloadSecret(&d)
 			if d.Status != engine.StatusCancelled {
 				d.Status = engine.StatusCancelled
 				d.Downloaded = 0
-				_ = m.store.UpdateDownload(&d)
 			}
+			_ = m.store.UpdateDownload(&d)
 			if d.FilePath != "" {
 				go m.deletePartFilesWithRetry(d.FilePath)
 			}
@@ -433,6 +444,9 @@ func (m *Manager) Close() {
 	if tsvc != nil {
 		tsvc.Close()
 	}
+	if m.secrets != nil {
+		m.secrets.Close()
+	}
 }
 
 // Settings returns a copy of the current application settings.
@@ -440,6 +454,8 @@ func (m *Manager) Settings() store.Settings {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cp := m.settings
+	cp.Proxy = redact.ProxyURL(m.settings.Proxy)
+	cp.ProxyHasAuth = m.proxyHasAuth
 	cp.CaptureExtensions = append([]string(nil), m.settings.CaptureExtensions...)
 	cp.CaptureExcludedHosts = append([]string(nil), m.settings.CaptureExcludedHosts...)
 	if m.settings.CategoryDirs != nil {
@@ -454,6 +470,35 @@ func (m *Manager) Settings() store.Settings {
 // UpdateSettings validates, persists, and applies updated application settings.
 func (m *Manager) UpdateSettings(next store.Settings) (store.Settings, error) {
 	normalized := store.NormalizeSettings(next, m.downloadsRoot)
+
+	sanitizedProxy, proxyHost, proxyAuth := parseProxyWithAuth(normalized.Proxy)
+	normalized.Proxy = sanitizedProxy
+
+	m.mu.Lock()
+	prevAuthHost := m.proxyAuthHost
+	prevHasAuth := m.proxyHasAuth
+	m.mu.Unlock()
+
+	var nextHasAuth bool
+	var nextAuthHost string
+	if proxyAuth != nil {
+		if err := m.secrets.PutJSONWithID(proxyAuthSecretID, "proxy_auth", proxyAuth); err != nil {
+			return store.Settings{}, fmt.Errorf("store proxy credentials: %w", err)
+		}
+		nextHasAuth = true
+		nextAuthHost = proxyHost
+	} else if proxyHost != "" && prevHasAuth && strings.EqualFold(proxyHost, prevAuthHost) {
+		// Sanitized proxy for the same host (e.g. Options dialog round-trip):
+		// preserve the existing sealed credentials.
+		nextHasAuth = true
+		nextAuthHost = prevAuthHost
+	} else {
+		_ = m.secrets.Delete(proxyAuthSecretID)
+		nextHasAuth = false
+		nextAuthHost = ""
+	}
+	normalized.ProxyHasAuth = nextHasAuth
+
 	if err := m.store.SaveSettings(normalized); err != nil {
 		return store.Settings{}, err
 	}
@@ -472,6 +517,12 @@ func (m *Manager) UpdateSettings(next store.Settings) (store.Settings, error) {
 
 	m.mu.Lock()
 	m.settings = normalized
+	m.proxyHasAuth = nextHasAuth
+	m.proxyAuthHost = nextAuthHost
+	// Force shared HTTP transports to rebuild with updated proxy credentials.
+	m.sharedTransportProxy = ""
+	m.sharedProbeTransport = nil
+	m.sharedDownloadTransport = nil
 	m.mu.Unlock()
 
 	return m.Settings(), nil
@@ -604,16 +655,26 @@ func (m *Manager) probeCached(
 // Probe inspects rawURL with optional request headers and categorizes the
 // resolved file name.
 func (m *Manager) Probe(ctx context.Context, rawURL string, headers map[string]string) (*ProbeResponse, error) {
-	cfg := m.Settings()
-	mergedHeaders := mergeDefaultHeaders(headers, cfg.UserAgent)
-	client := m.buildProbeHTTPClient(cfg)
-
-	res, err := m.probeCached(ctx, client, rawURL, mergedHeaders)
-	if err != nil {
+	if err := engine.ValidateHeaders(headers); err != nil {
 		return nil, err
 	}
+	cleanURL, basicAuth, hadUserinfo, err := engine.ExtractAndStripURLUserinfo(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("probe: invalid URL")
+	}
+	cfg := m.Settings()
+	mergedHeaders := mergeDefaultHeaders(headers, cfg.UserAgent)
+	if hadUserinfo && basicAuth != "" && headerLookup(mergedHeaders, "Authorization") == "" {
+		mergedHeaders["Authorization"] = basicAuth
+	}
+	client := m.buildProbeHTTPClient(cfg)
+
+	res, err := m.probeCached(ctx, client, cleanURL, mergedHeaders)
+	if err != nil {
+		return nil, errors.New(redact.Error(err))
+	}
 	return &ProbeResponse{
-		FinalURL:     res.FinalURL,
+		FinalURL:     engine.StripURLUserinfo(res.FinalURL),
 		FileName:     res.FileName,
 		TotalSize:    res.TotalSize,
 		AcceptRanges: res.AcceptRanges,
@@ -635,12 +696,29 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 	if rawURL == "" {
 		return nil, errors.New("add download: URL is required")
 	}
-	if parsed, err := url.Parse(rawURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("add download: invalid URL %q", rawURL)
+	if err := engine.ValidateHeaders(req.Headers); err != nil {
+		return nil, fmt.Errorf("add download: %w", err)
 	}
+	cleanURL, basicAuth, hadUserinfo, parseErr := engine.ExtractAndStripURLUserinfo(rawURL)
+	if parseErr != nil {
+		return nil, fmt.Errorf("add download: invalid URL %q", redact.URL(rawURL))
+	}
+	if parsed, err := url.Parse(cleanURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("add download: invalid URL %q", redact.URL(rawURL))
+	}
+	rawURL = cleanURL
 
 	cfg := m.Settings()
-	mergedHeaders := mergeDefaultHeaders(req.Headers, cfg.UserAgent)
+	combinedInput := req.Headers
+	if req.CaptureID != "" {
+		if capSens := m.lookupCaptureSecrets(req.CaptureID); len(capSens) > 0 {
+			combinedInput = engine.MergeHeaders(capSens, req.Headers)
+		}
+	}
+	mergedHeaders := mergeDefaultHeaders(combinedInput, cfg.UserAgent)
+	if hadUserinfo && basicAuth != "" && headerLookup(mergedHeaders, "Authorization") == "" {
+		mergedHeaders["Authorization"] = basicAuth
+	}
 
 	queueID := store.DefaultQueueID
 	if strings.TrimSpace(req.QueueID) != "" {
@@ -699,11 +777,13 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 		trace.Log("daemon", "", "probe_start", map[string]any{"host": trace.SafeHost(rawURL)})
 		probe, err = m.probeCached(ctx, client, rawURL, mergedHeaders)
 		if err != nil {
-			trace.Log("daemon", "", "probe_done", map[string]any{"err": err.Error()})
-			return nil, err
+			errMsg := redact.Error(err)
+			trace.Log("daemon", "", "probe_done", map[string]any{"err": errMsg})
+			return nil, errors.New(errMsg)
 		}
 		trace.Log("daemon", "", "probe_done", map[string]any{"method": probe.Method, "size": probe.TotalSize})
 	}
+	probe.FinalURL = engine.StripURLUserinfo(probe.FinalURL)
 
 	if !req.AllowDuplicate && probe.FinalURL != "" && probe.FinalURL != rawURL {
 		existing, err := m.store.FindUnfinishedByFinalURL(probe.FinalURL)
@@ -733,31 +813,46 @@ func (m *Manager) Add(ctx context.Context, req AddRequest) (*AddResult, error) {
 		}
 	}
 
+	pubHeaders, sensHeaders := engine.SplitHeaders(mergedHeaders)
+	var secretID string
+	if len(sensHeaders) > 0 {
+		secID, sErr := m.secrets.PutJSON("download_headers", sensHeaders)
+		if sErr != nil {
+			return nil, fmt.Errorf("store download credentials: %w", sErr)
+		}
+		secretID = secID
+	}
+
 	rec := &store.DownloadRecord{
-		ID:           newID(),
-		Kind:         kind,
-		URL:          rawURL,
-		FinalURL:     probe.FinalURL,
-		FilePath:     filePath,
-		FileName:     fileName,
-		Category:     category,
-		TotalSize:    probe.TotalSize,
-		Downloaded:   0,
-		Status:       engine.StatusQueued,
-		ETASeconds:   -1,
-		CreatedAt:    m.nowFunc().UTC().Format(time.RFC3339),
-		Description:  req.Description,
-		Referer:      headerLookup(mergedHeaders, "Referer"),
-		UserAgent:    headerLookup(mergedHeaders, "User-Agent"),
-		Headers:      mergedHeaders,
-		MaxConns:     maxConns,
-		SpeedLimit:   speedLimit,
-		QueueID:      queueID,
-		AcceptRanges: probe.AcceptRanges,
+		ID:              newID(),
+		Kind:            kind,
+		URL:             rawURL,
+		FinalURL:        engine.StripURLUserinfo(probe.FinalURL),
+		FilePath:        filePath,
+		FileName:        fileName,
+		Category:        category,
+		TotalSize:       probe.TotalSize,
+		Downloaded:      0,
+		Status:          engine.StatusQueued,
+		ETASeconds:      -1,
+		CreatedAt:       m.nowFunc().UTC().Format(time.RFC3339),
+		Description:     req.Description,
+		Referer:         engine.StripURLUserinfo(headerLookup(pubHeaders, "Referer")),
+		UserAgent:       headerLookup(pubHeaders, "User-Agent"),
+		Headers:         pubHeaders,
+		HeadersSecretID: secretID,
+		MaxConns:        maxConns,
+		SpeedLimit:      speedLimit,
+		QueueID:         queueID,
+		AcceptRanges:    probe.AcceptRanges,
 	}
 
 	if err := m.store.CreateDownload(rec); err != nil {
+		m.deleteDownloadSecret(rec)
 		return nil, err
+	}
+	if req.CaptureID != "" {
+		m.deleteCaptureSecrets(req.CaptureID)
 	}
 	trace.Log("daemon", rec.ID, "record_created", map[string]any{"size": rec.TotalSize})
 
@@ -869,30 +964,45 @@ func (m *Manager) addAsyncProbe(
 		return nil, err
 	}
 
+	pubHeaders, sensHeaders := engine.SplitHeaders(mergedHeaders)
+	var secretID string
+	if len(sensHeaders) > 0 {
+		secID, sErr := m.secrets.PutJSON("download_headers", sensHeaders)
+		if sErr != nil {
+			return nil, fmt.Errorf("store download credentials: %w", sErr)
+		}
+		secretID = secID
+	}
+
 	rec := &store.DownloadRecord{
-		ID:          newID(),
-		Kind:        kind,
-		URL:         rawURL,
-		FinalURL:    rawURL,
-		FilePath:    filePath,
-		FileName:    fileName,
-		Category:    category,
-		TotalSize:   -1,
-		Downloaded:  0,
-		Status:      engine.StatusQueued,
-		ETASeconds:  -1,
-		CreatedAt:   m.nowFunc().UTC().Format(time.RFC3339),
-		Description: req.Description,
-		Referer:     headerLookup(mergedHeaders, "Referer"),
-		UserAgent:   headerLookup(mergedHeaders, "User-Agent"),
-		Headers:     mergedHeaders,
-		MaxConns:    maxConns,
-		SpeedLimit:  speedLimit,
-		QueueID:     queueID,
+		ID:              newID(),
+		Kind:            kind,
+		URL:             rawURL,
+		FinalURL:        rawURL,
+		FilePath:        filePath,
+		FileName:        fileName,
+		Category:        category,
+		TotalSize:       -1,
+		Downloaded:      0,
+		Status:          engine.StatusQueued,
+		ETASeconds:      -1,
+		CreatedAt:       m.nowFunc().UTC().Format(time.RFC3339),
+		Description:     req.Description,
+		Referer:         engine.StripURLUserinfo(headerLookup(pubHeaders, "Referer")),
+		UserAgent:       headerLookup(pubHeaders, "User-Agent"),
+		Headers:         pubHeaders,
+		HeadersSecretID: secretID,
+		MaxConns:        maxConns,
+		SpeedLimit:      speedLimit,
+		QueueID:         queueID,
 	}
 
 	if err := m.store.CreateDownload(rec); err != nil {
+		m.deleteDownloadSecret(rec)
 		return nil, err
+	}
+	if req.CaptureID != "" {
+		m.deleteCaptureSecrets(req.CaptureID)
 	}
 	trace.Log("daemon", rec.ID, "record_created", map[string]any{"size": rec.TotalSize, "asyncProbe": true})
 
@@ -939,17 +1049,19 @@ func (m *Manager) probeAndStartAsync(
 	trace.Log("daemon", initialRec.ID, "probe_start", map[string]any{"host": trace.SafeHost(initialRec.URL), "async": true})
 	probe, err := m.probeCached(engine.WithProbeTraceID(probeCtx, initialRec.ID), client, initialRec.URL, mergedHeaders)
 	if err != nil {
-		trace.Log("daemon", initialRec.ID, "probe_done", map[string]any{"err": err.Error(), "async": true})
+		errMsg := redact.Error(err)
+		trace.Log("daemon", initialRec.ID, "probe_done", map[string]any{"err": errMsg, "async": true})
 		cur, gErr := m.store.GetDownload(initialRec.ID)
 		if gErr != nil || cur.Status == engine.StatusCancelled || cur.Status == engine.StatusCancelling || cur.Status == engine.StatusPaused {
 			return
 		}
 		cur.Status = engine.StatusError
-		cur.ErrorMessage = err.Error()
+		cur.ErrorMessage = errMsg
 		_ = m.store.UpdateDownload(cur)
 		m.bus.Publish(Event{Type: EventState, Data: *cur})
 		return
 	}
+	probe.FinalURL = engine.StripURLUserinfo(probe.FinalURL)
 	trace.Log("daemon", initialRec.ID, "probe_done", map[string]any{"method": probe.Method, "size": probe.TotalSize, "async": true})
 
 	cur, gErr := m.store.GetDownload(initialRec.ID)
@@ -1387,6 +1499,7 @@ func (m *Manager) Cancel(id string) (*store.DownloadRecord, error) {
 	}
 
 	if rec.Status != engine.StatusCompleted {
+		m.deleteDownloadSecret(rec)
 		rec.Status = engine.StatusCancelled
 		rec.Downloaded = 0
 		rec.ErrorMessage = ""
@@ -1464,6 +1577,7 @@ func (m *Manager) Delete(id string, deleteFile bool) error {
 		go vact.runner.Cancel()
 	}
 
+	m.deleteDownloadSecret(rec)
 	if err := m.store.DeleteDownload(id); err != nil {
 		return err
 	}
@@ -1745,11 +1859,36 @@ func (m *Manager) launchDownload(rec store.DownloadRecord) {
 	delete(m.pendingProbes, rec.ID)
 	m.mu.Unlock()
 
+	var (
+		saved    *engine.DownloadState
+		isResume bool
+	)
+	sidecarPath := engine.SidecarPath(rec.FilePath)
+	if st, loadErr := engine.LoadState(sidecarPath); loadErr == nil {
+		saved = st
+		isResume = true
+	}
+
+	secretID := strings.TrimSpace(rec.HeadersSecretID)
+	if secretID == "" && saved != nil {
+		secretID = strings.TrimSpace(saved.HeadersSecretID)
+	}
+	sensHeaders, secErr := m.loadDownloadSensitiveHeaders(secretID)
+	if secErr != nil {
+		rec.Status = engine.StatusError
+		rec.ErrorMessage = missingCredentialsText
+		_ = m.store.UpdateDownload(&rec)
+		m.bus.Publish(Event{Type: EventState, Data: rec})
+		return
+	}
+
 	dlCfg := engine.DownloaderConfig{
 		ID:                rec.ID,
 		URL:               rec.URL,
 		FilePath:          rec.FilePath,
 		Headers:           rec.Headers,
+		SensitiveHeaders:  sensHeaders,
+		HeadersSecretID:   secretID,
 		MaxConns:          rec.MaxConns,
 		BytesPerSec:       rec.SpeedLimit,
 		HostLimits:        m.store,
@@ -1767,20 +1906,17 @@ func (m *Manager) launchDownload(rec store.DownloadRecord) {
 	}
 
 	var (
-		dl       *engine.Downloader
-		isResume bool
-		err      error
+		dl  *engine.Downloader
+		err error
 	)
-	sidecarPath := engine.SidecarPath(rec.FilePath)
-	if saved, loadErr := engine.LoadState(sidecarPath); loadErr == nil {
+	if isResume && saved != nil {
 		dl, err = engine.NewDownloaderFromState(saved, dlCfg)
-		isResume = true
 	} else {
 		dl, err = engine.NewDownloader(dlCfg)
 	}
 	if err != nil {
 		rec.Status = engine.StatusError
-		rec.ErrorMessage = err.Error()
+		rec.ErrorMessage = redact.Error(err)
 		_ = m.store.UpdateDownload(&rec)
 		m.bus.Publish(Event{Type: EventState, Data: rec})
 		return
@@ -1928,11 +2064,13 @@ func (m *Manager) finishDownload(id string, act *activeDownload, runErr error) {
 
 	switch {
 	case runErr == nil:
+		m.deleteDownloadSecret(rec)
 		rec.Status = engine.StatusCompleted
 		rec.FinishedAt = m.nowFunc().UTC().Format(time.RFC3339)
 		rec.ErrorMessage = ""
 		rec.ETASeconds = 0
 	case errors.Is(runErr, engine.ErrCanceled):
+		m.deleteDownloadSecret(rec)
 		rec.Status = engine.StatusCancelled
 		rec.Downloaded = 0
 		rec.ErrorMessage = ""
@@ -1942,7 +2080,7 @@ func (m *Manager) finishDownload(id string, act *activeDownload, runErr error) {
 		rec.ETASeconds = -1
 	default:
 		rec.Status = engine.StatusError
-		rec.ErrorMessage = runErr.Error()
+		rec.ErrorMessage = redact.Error(runErr)
 		rec.ETASeconds = -1
 	}
 
@@ -2217,17 +2355,21 @@ func (m *Manager) resolveUniqueTargetPath(desired string) (string, error) {
 }
 
 func (m *Manager) getSharedTransport(cfg store.Settings, maxConns int, forProbe bool) *http.Transport {
-	proxyVal := strings.TrimSpace(cfg.Proxy)
+	// Reconstruct authenticated proxy URL outside m.mu (may read SQLite secret).
+	runtimeProxy := m.runtimeProxyString(cfg)
+	h := sha256.Sum256([]byte(runtimeProxy))
+	proxyKey := hex.EncodeToString(h[:])
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.sharedTransportProxy != proxyVal {
-		m.sharedTransportProxy = proxyVal
+	if m.sharedTransportProxy != proxyKey {
+		m.sharedTransportProxy = proxyKey
 		m.sharedProbeTransport = nil
 		m.sharedDownloadTransport = nil
 	}
 
-	proxyFn := resolveProxyFunc(proxyVal)
+	proxyFn := resolveProxyFunc(runtimeProxy)
 	if forProbe {
 		if m.sharedProbeTransport == nil {
 			m.sharedProbeTransport = engine.NewSharedTransport(proxyFn, 16, true)
@@ -2263,13 +2405,8 @@ func resolveProxyFunc(proxyVal string) func(*http.Request) (*url.URL, error) {
 
 func (m *Manager) buildProbeHTTPClient(cfg store.Settings) *http.Client {
 	return &http.Client{
-		Transport: m.getSharedTransport(cfg, 16, true),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		},
+		Transport:     m.getSharedTransport(cfg, 16, true),
+		CheckRedirect: engine.NewPolicyCheckRedirect(10, nil, nil),
 	}
 }
 
@@ -2281,13 +2418,8 @@ func (m *Manager) buildHTTPClient(cfg store.Settings, maxConns int) *http.Client
 		maxConns = 8
 	}
 	return &http.Client{
-		Transport: m.getSharedTransport(cfg, maxConns, false),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			return nil
-		},
+		Transport:     m.getSharedTransport(cfg, maxConns, false),
+		CheckRedirect: engine.NewPolicyCheckRedirect(10, nil, nil),
 	}
 }
 

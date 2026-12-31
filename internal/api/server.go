@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"novadrop/internal/manager"
+	"novadrop/internal/redact"
 )
 
 // ListenLoopback binds a TCP listener explicitly on IPv4 loopback (127.0.0.1:0)
@@ -168,7 +169,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"error": redact.Text(message)})
 }
 
 func decodeJSONBody(r *http.Request, dest any) error {

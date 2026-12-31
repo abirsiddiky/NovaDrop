@@ -465,6 +465,7 @@ class AppSettings {
     this.keepDaemonRunning = true,
     this.categoryDirs = const <String, String>{},
     this.proxy = 'system',
+    this.proxyHasAuth = false,
     this.userAgent = 'NovaDrop/1.0',
     this.theme = 'system',
     this.language = 'en',
@@ -497,6 +498,7 @@ class AppSettings {
   final bool keepDaemonRunning;
   final Map<String, String> categoryDirs;
   final String proxy;
+  final bool proxyHasAuth;
   final String userAgent;
   final String theme;
   final String language;
@@ -529,6 +531,7 @@ class AppSettings {
     bool? keepDaemonRunning,
     Map<String, String>? categoryDirs,
     String? proxy,
+    bool? proxyHasAuth,
     String? userAgent,
     String? theme,
     String? language,
@@ -557,6 +560,7 @@ class AppSettings {
       keepDaemonRunning: keepDaemonRunning ?? this.keepDaemonRunning,
       categoryDirs: categoryDirs ?? this.categoryDirs,
       proxy: proxy ?? this.proxy,
+      proxyHasAuth: proxyHasAuth ?? this.proxyHasAuth,
       userAgent: userAgent ?? this.userAgent,
       theme: theme ?? this.theme,
       language: language ?? this.language,
@@ -609,6 +613,7 @@ class AppSettings {
       keepDaemonRunning: json['keepDaemonRunning'] != false,
       categoryDirs: catMap,
       proxy: (json['proxy'] ?? 'system').toString(),
+      proxyHasAuth: json['proxyHasAuth'] == true,
       userAgent: (json['userAgent'] ?? 'NovaDrop/1.0').toString(),
       theme: (json['theme'] ?? 'system').toString(),
       language: (json['language'] ?? 'en').toString(),

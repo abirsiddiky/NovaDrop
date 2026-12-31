@@ -132,6 +132,7 @@ class ApiClient {
   Future<AddDownloadResult> addDownload({
     required String url,
     Map<String, String>? headers,
+    String? captureId,
     String? fileName,
     String? savePath,
     String? category,
@@ -150,6 +151,7 @@ class ApiClient {
       body: jsonEncode(<String, dynamic>{
         'url': url,
         if (headers != null && headers.isNotEmpty) 'headers': headers,
+        if (captureId != null && captureId.isNotEmpty) 'captureId': captureId,
         if (fileName != null && fileName.isNotEmpty) 'fileName': fileName,
         if (savePath != null && savePath.isNotEmpty) 'savePath': savePath,
         if (category != null && category.isNotEmpty) 'category': category,
