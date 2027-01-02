@@ -1,0 +1,9 @@
+{
+  "name": "com.novadrop.host",
+  "description": "NovaDrop Native Messaging Host",
+  "path": "/opt/novadrop/nmhost",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://eebbegjifheedangafebkkcjfgfejmbc/"
+  ]
+}

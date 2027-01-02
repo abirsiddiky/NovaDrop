@@ -1,0 +1,12 @@
+#!/bin/sh
+# AppImage entry point for NovaDrop.
+# Sets NOVADROP_APPIMAGE=1 so novadrop_ui extracts persistent Go binaries to
+# DataDir/bin/<version>/ and disables the daemon install watchdog.
+set -eu
+
+HERE="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+export NOVADROP_APPIMAGE=1
+export LD_LIBRARY_PATH="${HERE}/usr/bin/lib:${LD_LIBRARY_PATH:-}"
+export PATH="${HERE}/usr/bin:${PATH}"
+
+exec "${HERE}/usr/bin/novadrop_ui" "$@"

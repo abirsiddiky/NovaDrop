@@ -1452,4 +1452,51 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get btnOpenDiagnostics => 'فتح التشخيص';
+
+  @override
+  String get optStartAtLogin => 'بدء تشغيل NovaDrop عند تسجيل الدخول';
+
+  @override
+  String get optUseCustomTitleBar => 'استخدام شريط عنوان مخصص';
+
+  @override
+  String get optAssociateMagnetTorrent => 'ربط روابط magnet: وملفات .torrent';
+
+  @override
+  String get optAssociateSuccess =>
+      'أصبح NovaDrop الآن المعالج الافتراضي لروابط magnet: وملفات .torrent.';
+
+  @override
+  String get optAssociateFailed =>
+      'تعذّر تحديث المعالجات الافتراضية (xdg-mime غير متاح أو فشل).';
+
+  @override
+  String get dialogTorrentAllowBodyLinux =>
+      'تتصل التورنتات مباشرة بأشخاص آخرين عبر الشبكة. تأكد من أن جدار الحماية يسمح باتصالات الند للند إذا توقفت التنزيلات. ستظهر هذه الرسالة مرة واحدة فقط.';
+
+  @override
+  String get linuxTrayMissingTitle => 'شريط النظام غير متاح';
+
+  @override
+  String get linuxTrayMissingBody =>
+      'لم يتم العثور على مضيف لشريط النظام في هذه الجلسة. سيؤدي إغلاق النافذة إلى إنهاء NovaDrop بدلاً من إخفائه. على GNOME، ثبّت وفعّل إضافة AppIndicator و KStatusNotifierItem Support لتفعيل أيقونة الشريط.';
+
+  @override
+  String linuxBrowserSandboxedNote(String kind) {
+    return 'متصفح معزول ($kind): تقيد متصفحات Snap و Flatpak الوصول إلى برامج النظام وقد لا تصل إلى مضيف الرسائل الأصلي لـ NovaDrop.';
+  }
+
+  @override
+  String get linuxAppImageMenuTitle => 'إضافة NovaDrop إلى قائمة التطبيقات؟';
+
+  @override
+  String get linuxAppImageMenuBody =>
+      'أنشئ مشغّل سطح مكتب ليظهر NovaDrop في قائمة التطبيقات ويتمكن من فتح روابط magnet: وملفات .torrent.';
+
+  @override
+  String get linuxAppImageMenuAdd => 'إضافة إلى القائمة';
+
+  @override
+  String get linuxAppImageMenuAdded =>
+      'تمت إضافة NovaDrop إلى قائمة التطبيقات.';
 }

@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'paths.dart';
+
 class TimelineTrace {
   TimelineTrace._();
 
@@ -17,21 +19,10 @@ class TimelineTrace {
   static String? _logPathCache;
   static Timer? _lagTimer;
 
-  static String _resolveDataDir() {
+  static String _resolveTraceFlagPath() {
     if (kIsWeb) return '';
     try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
-      if (File('$exeDir${Platform.pathSeparator}portable.flag').existsSync()) {
-        return '$exeDir${Platform.pathSeparator}data';
-      }
-      if (Platform.isWindows) {
-        final appData = Platform.environment['APPDATA'];
-        if (appData != null && appData.isNotEmpty) {
-          return '$appData\\NovaDrop';
-        }
-      }
-      final home = Platform.environment['HOME'] ?? exeDir;
-      return '$home/.config/NovaDrop';
+      return NovaDropPaths.resolve().traceFlagPath;
     } catch (_) {
       return '';
     }
@@ -45,9 +36,8 @@ class TimelineTrace {
       _enabledCache = true;
       return true;
     }
-    final dir = _resolveDataDir();
-    if (dir.isNotEmpty &&
-        File('$dir${Platform.pathSeparator}trace.enabled').existsSync()) {
+    final flagPath = _resolveTraceFlagPath();
+    if (flagPath.isNotEmpty && File(flagPath).existsSync()) {
       _enabledCache = true;
       return true;
     }
@@ -59,9 +49,9 @@ class TimelineTrace {
   static void setEnabled(bool on) {
     if (kIsWeb) return;
     _enabledCache = on;
-    final dir = _resolveDataDir();
-    if (dir.isEmpty) return;
-    final flag = File('$dir${Platform.pathSeparator}trace.enabled');
+    final flagPath = _resolveTraceFlagPath();
+    if (flagPath.isEmpty) return;
+    final flag = File(flagPath);
     try {
       if (on) {
         flag.parent.createSync(recursive: true);
@@ -75,8 +65,7 @@ class TimelineTrace {
   static String get _logPath {
     final existing = _logPathCache;
     if (existing != null) return existing;
-    final dir = _resolveDataDir();
-    final path = '$dir${Platform.pathSeparator}logs${Platform.pathSeparator}timeline.log';
+    final path = NovaDropPaths.resolve().timelineLogPath;
     _logPathCache = path;
     return path;
   }

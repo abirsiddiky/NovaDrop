@@ -1,6 +1,7 @@
 package video
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -523,6 +525,141 @@ func extractFfmpegFromZip(zipPath, toolsDir string) error {
 	return nil
 }
 
+// extractFfmpegFromTarXz streams a .tar.xz archive through `xz -dc` and
+// extracts ONLY bin/ffmpeg and bin/ffprobe atomically into toolsDir with 0755.
+func extractFfmpegFromTarXz(ctx context.Context, archivePath, toolsDir string) error {
+	xzBin, err := exec.LookPath("xz")
+	if err != nil {
+		return fmt.Errorf("xz tool not found in PATH to extract %s: %w", filepath.Base(archivePath), err)
+	}
+	cmd := exec.CommandContext(ctx, xzBin, "-dc", archivePath)
+	configureChildCmd(cmd)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("xz stdout pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start xz: %w", err)
+	}
+
+	tr := tar.NewReader(stdout)
+	extractedFfmpeg := false
+	var extractErr error
+	for {
+		hdr, nextErr := tr.Next()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			extractErr = fmt.Errorf("read ffmpeg tar archive: %w", nextErr)
+			break
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		norm := strings.ToLower(strings.ReplaceAll(hdr.Name, "\\", "/"))
+		base := filepath.Base(norm)
+		if base != "ffmpeg" && base != "ffprobe" {
+			continue
+		}
+		if strings.Contains(norm, "/") && !strings.Contains("/"+norm, "/bin/") {
+			continue
+		}
+		dst := filepath.Join(toolsDir, base)
+		partDst := dst + ".part"
+		out, openErr := os.OpenFile(partDst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+		if openErr != nil {
+			extractErr = openErr
+			break
+		}
+		_, copyErr := io.Copy(out, tr)
+		closeErr := out.Close()
+		if copyErr != nil {
+			_ = os.Remove(partDst)
+			extractErr = copyErr
+			break
+		}
+		if closeErr != nil {
+			_ = os.Remove(partDst)
+			extractErr = closeErr
+			break
+		}
+		_ = os.Chmod(partDst, 0o755)
+		if err := atomicReplaceFile(partDst, dst); err != nil {
+			_ = os.Remove(partDst)
+			extractErr = err
+			break
+		}
+		if base == "ffmpeg" {
+			extractedFfmpeg = true
+		}
+	}
+
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := cmd.Wait()
+	if extractErr != nil {
+		return extractErr
+	}
+	if waitErr != nil && !extractedFfmpeg {
+		return fmt.Errorf("decompress ffmpeg archive: %w", waitErr)
+	}
+	if !extractedFfmpeg {
+		return errors.New("bin/ffmpeg not found inside archive")
+	}
+	return nil
+}
+
+// extractSingleBinaryFromZip extracts targetBinary (e.g. "deno") from a zip
+// archive atomically into toolsDir with executable permissions.
+func extractSingleBinaryFromZip(zipPath, toolsDir, targetBinary string) error {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("open %s archive: %w", targetBinary, err)
+	}
+	defer zr.Close()
+
+	want := strings.ToLower(strings.TrimSpace(targetBinary))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		norm := strings.ToLower(strings.ReplaceAll(f.Name, "\\", "/"))
+		base := filepath.Base(norm)
+		if base != want {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(toolsDir, targetBinary)
+		partDst := dst + ".part"
+		out, err := os.OpenFile(partDst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+		if err != nil {
+			_ = rc.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, rc)
+		closeErr := out.Close()
+		_ = rc.Close()
+		if copyErr != nil {
+			_ = os.Remove(partDst)
+			return copyErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(partDst)
+			return closeErr
+		}
+		_ = os.Chmod(partDst, 0o755)
+		if err := atomicReplaceFile(partDst, dst); err != nil {
+			_ = os.Remove(partDst)
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("%s not found inside archive", targetBinary)
+}
+
 // InstallSingleTool installs one tool (trying Primary then Mirrors) into
 // toolsDir with progress, verifying, and extraction stage callbacks.
 func InstallSingleTool(
@@ -536,6 +673,7 @@ func InstallSingleTool(
 		return fmt.Errorf("create tools folder: %w", err)
 	}
 
+	archiveFmt := source.EffectiveArchiveFormat()
 	endpoints := source.AllEndpoints()
 	var lastErr error
 	for _, ep := range endpoints {
@@ -557,10 +695,10 @@ func InstallSingleTool(
 		}
 
 		var destFile string
-		if source.IsZip {
+		if archiveFmt != "" {
 			destFile = filepath.Join(toolsDir, "."+source.AssetName)
 		} else {
-			destFile = filepath.Join(toolsDir, source.AssetName)
+			destFile = filepath.Join(toolsDir, source.EffectiveBinaryName())
 		}
 
 		if onStage != nil {
@@ -579,11 +717,21 @@ func InstallSingleTool(
 			continue
 		}
 
-		if source.IsZip {
+		if archiveFmt != "" {
 			if onStage != nil {
 				onStage("extracting", 0, 0)
 			}
-			extractErr := extractFfmpegFromZip(destFile, toolsDir)
+			var extractErr error
+			switch {
+			case archiveFmt == "tar.xz" && source.Tool == "ffmpeg":
+				extractErr = extractFfmpegFromTarXz(ctx, destFile, toolsDir)
+			case archiveFmt == "zip" && source.Tool == "ffmpeg":
+				extractErr = extractFfmpegFromZip(destFile, toolsDir)
+			case archiveFmt == "zip":
+				extractErr = extractSingleBinaryFromZip(destFile, toolsDir, source.EffectiveBinaryName())
+			default:
+				extractErr = fmt.Errorf("unsupported archive format %q for %s", archiveFmt, source.Tool)
+			}
 			_ = os.Remove(destFile)
 			if extractErr != nil {
 				lastErr = extractErr

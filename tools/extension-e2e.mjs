@@ -46,6 +46,14 @@ function resolveDaemonInfoPath() {
   if (process.platform === "win32" && process.env.APPDATA) {
     return path.join(process.env.APPDATA, "NovaDrop", "daemon.json");
   }
+  if (process.platform === "linux") {
+    const xdgRuntime = (process.env.XDG_RUNTIME_DIR || "").trim();
+    if (xdgRuntime && path.isAbsolute(xdgRuntime)) {
+      return path.join(xdgRuntime, "novadrop", "daemon.json");
+    }
+    const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+    return path.join("/tmp", `novadrop-${uid}`, "daemon.json");
+  }
   return path.join(os.homedir(), ".config", "NovaDrop", "daemon.json");
 }
 

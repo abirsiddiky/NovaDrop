@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package main
 
@@ -70,5 +70,14 @@ func unregisterHost(dataDirOverride string) error {
 	nmDir := filepath.Join(dataDir, "nmhost")
 	_ = os.Remove(filepath.Join(nmDir, HostName+".chromium.json"))
 	_ = os.Remove(filepath.Join(nmDir, HostName+".firefox.json"))
+	return nil
+}
+
+func printHostStatus(asJSON bool) error {
+	if asJSON {
+		fmt.Println(`{"hostName":"` + HostName + `","ok":false,"browsers":[]}`)
+		return nil
+	}
+	fmt.Printf("NovaDrop native messaging host (%s): status inspection unsupported on this OS\n", HostName)
 	return nil
 }

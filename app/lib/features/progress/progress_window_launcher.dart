@@ -460,6 +460,23 @@ class ProgressWindowLauncher {
   static Future<Set<int>?> _defaultLivePidsResolver(
     String executablePath,
   ) async {
+    if (Platform.isLinux) {
+      try {
+        final procDir = Directory('/proc');
+        if (!procDir.existsSync()) return null;
+        final pids = <int>{};
+        for (final entry in procDir.listSync(followLinks: false)) {
+          final name = entry.path.split('/').last;
+          final pid = int.tryParse(name);
+          if (pid != null && pid > 0) {
+            pids.add(pid);
+          }
+        }
+        return pids;
+      } catch (_) {
+        return null;
+      }
+    }
     if (!Platform.isWindows) return null;
     try {
       final sep = executablePath.lastIndexOf(Platform.pathSeparator);

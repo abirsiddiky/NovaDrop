@@ -19,17 +19,12 @@ type nmhostLogger struct {
 }
 
 func newNMHostLogger(dataDirOverride string) *nmhostLogger {
-	dir := dataDirOverride
-	if dir == "" {
-		if resolved, err := appdirs.DataDir(); err == nil {
-			dir = resolved
-		}
-	}
-	if dir == "" {
+	logsDir, err := appdirs.LogsDirFor(dataDirOverride)
+	if err != nil || logsDir == "" {
 		return &nmhostLogger{}
 	}
 	return &nmhostLogger{
-		logPath: filepath.Join(dir, "logs", "nmhost.log"),
+		logPath: filepath.Join(logsDir, "nmhost.log"),
 	}
 }
 

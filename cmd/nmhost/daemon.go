@@ -87,14 +87,7 @@ func (b *daemonBridge) ensureConnected() error {
 }
 
 func (b *daemonBridge) daemonInfoPath() (string, error) {
-	if b.dataDirOverride != "" {
-		return filepath.Join(b.dataDirOverride, "daemon.json"), nil
-	}
-	dir, err := appdirs.DataDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "daemon.json"), nil
+	return appdirs.DaemonJSONPath(b.dataDirOverride)
 }
 
 func (b *daemonBridge) loadAndVerify(infoPath string) bool {
@@ -156,6 +149,7 @@ func (b *daemonBridge) startDaemonOnce() error {
 		args = append(args, "--data-dir", b.dataDirOverride)
 	}
 	cmd := exec.Command(binPath, args...)
+	configureDetachedDaemonCmd(cmd)
 	return cmd.Start()
 }
 

@@ -21,6 +21,8 @@ import '../../core/daemon_service.dart';
 import '../../core/demo_data.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
+import '../../core/paths.dart';
+import '../../core/platform_linux.dart';
 import '../../core/theme.dart';
 import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
@@ -55,11 +57,15 @@ class MainWindow extends ConsumerStatefulWidget {
     this.startedForCapture = false,
     this.initialVideoRequestId,
     this.enableFirstRunPicker = true,
+    this.initialLaunchTargets = const <String>[],
+    this.initialUseCustomTitleBar = true,
   });
 
   final bool startedForCapture;
   final String? initialVideoRequestId;
   final bool enableFirstRunPicker;
+  final List<String> initialLaunchTargets;
+  final bool initialUseCustomTitleBar;
 
   @override
   ConsumerState<MainWindow> createState() => _MainWindowState();
@@ -70,9 +76,11 @@ class _MainWindowState extends ConsumerState<MainWindow>
   double _sidebarWidth = NovaDimens.sidebarExpandedWidth;
   bool _sidebarCollapsed = false;
   bool _draggingOver = false;
+  late bool _useCustomTitleBar;
   StreamSubscription<CaptureRequest>? _captureSub;
   StreamSubscription<VideoDetectedEvent>? _videoSub;
   StreamSubscription<({String target, String cmd})>? _uiCommandSub;
+  StreamSubscription<List<String>>? _singleInstanceSub;
   ProviderSubscription<bool>? _standbyPrefSub;
   final ProgressWindowLauncher _progressLauncher = ProgressWindowLauncher();
   NovaTrayController? _tray;
@@ -88,9 +96,15 @@ class _MainWindowState extends ConsumerState<MainWindow>
   @override
   void initState() {
     super.initState();
+    _useCustomTitleBar = widget.initialUseCustomTitleBar;
     WidgetsBinding.instance.addObserver(this);
     TimelineTrace.startLagMonitor('main_ui');
     unawaited(_loadPrefs());
+
+    if (!kIsWeb && Platform.isLinux) {
+      _singleInstanceSub =
+          LinuxSingleInstance.forwardedArgs.listen(_handleForwardedLaunchArgs);
+    }
 
     // Start daemon connection & event subscriptions on the very first microtask
     // rather than waiting for post-frame, cutting cold --capture startup latency.
@@ -108,7 +122,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
       _standbyPrefSub = ref.listenManual<bool>(
         downloadsProvider.select((s) => s.settings.keepProgressStandby),
         (prev, next) {
-          if (kDemoMode || kIsWeb || !Platform.isWindows) return;
+          if (kDemoMode || !isDesktopWindowManaged) return;
           final api = ref.read(daemonServiceProvider).api;
           if (!next) {
             _progressLauncher.disposeStandby(api);
@@ -121,7 +135,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
           }
         },
       );
-      if (!kDemoMode && !kIsWeb && Platform.isWindows) {
+      if (!kDemoMode && isDesktopWindowManaged) {
         final keepStandby =
             ref.read(downloadsProvider).settings.keepProgressStandby;
         _progressLauncher.scheduleStandby(
@@ -136,9 +150,13 @@ class _MainWindowState extends ConsumerState<MainWindow>
       if (!mounted) return;
       _initTray();
       unawaited(_maybeShowFirstRunLanguagePicker());
+      unawaited(_maybeShowAppImageMenuPrompt());
       if (widget.initialVideoRequestId != null &&
           widget.initialVideoRequestId!.isNotEmpty) {
         unawaited(_openInitialVideoRequest(widget.initialVideoRequestId!));
+      }
+      if (widget.initialLaunchTargets.isNotEmpty) {
+        unawaited(_handleLaunchTargets(widget.initialLaunchTargets));
       }
     });
   }
@@ -312,8 +330,137 @@ class _MainWindowState extends ConsumerState<MainWindow>
     );
     unawaited(() async {
       final dark = await _detectDarkTaskbar();
-      await _tray?.init(TrayLabels.fromL10n(l10n), isDarkTaskbar: dark);
+      final trayOk =
+          await _tray?.init(TrayLabels.fromL10n(l10n), isDarkTaskbar: dark) ??
+              true;
+      if (!trayOk && Platform.isLinux && mounted && !kDemoMode) {
+        unawaited(_maybeShowLinuxTrayMissingHint());
+      }
     }());
+  }
+
+  Future<void> _maybeShowLinuxTrayMissingHint() async {
+    if (!Platform.isLinux || !widget.enableFirstRunPicker) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(LinuxDesktopPrefs.trayHintShown) == true) return;
+      await prefs.setBool(LinuxDesktopPrefs.trayHintShown, true);
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+    _showSnack('${l10n.linuxTrayMissingTitle}: ${l10n.linuxTrayMissingBody}');
+  }
+
+  Future<void> _maybeShowAppImageMenuPrompt() async {
+    if (!Platform.isLinux ||
+        kDemoMode ||
+        !widget.enableFirstRunPicker ||
+        !NovaDropPaths.isAppImage() ||
+        isAppImageMenuInstalled()) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(LinuxDesktopPrefs.appImageMenuPromptDismissed) ==
+          true) {
+        return;
+      }
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final l10n = AppLocalizations.of(context);
+    if (l10n == null) return;
+
+    final add = await showNovaDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final dL10n = AppLocalizations.of(ctx)!;
+        final nova = ctx.novaColors;
+        return NovaDialogShell(
+          width: 440,
+          title: dL10n.linuxAppImageMenuTitle,
+          body: Text(
+            dL10n.linuxAppImageMenuBody,
+            style: NovaType.style(
+              size: NovaType.body,
+              color: nova.textSecondary,
+              height: 1.45,
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(dL10n.btnCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(dL10n.linuxAppImageMenuAdd),
+            ),
+          ],
+        );
+      },
+    );
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(LinuxDesktopPrefs.appImageMenuPromptDismissed, true);
+    } catch (_) {}
+
+    if (add == true) {
+      final ok = await installAppImageMenuEntry();
+      if (ok && mounted) {
+        _showSnack(l10n.linuxAppImageMenuAdded);
+      }
+    }
+  }
+
+  void _handleForwardedLaunchArgs(List<String> args) {
+    if (!mounted) return;
+    unawaited(_tray?.bringToFront());
+    final targets = extractPositionalLaunchTargets(args);
+    if (targets.isNotEmpty) {
+      unawaited(_handleLaunchTargets(targets));
+    }
+  }
+
+  Future<void> _handleLaunchTargets(List<String> targets) async {
+    for (final raw in targets) {
+      if (!mounted) return;
+      final t = raw.trim();
+      final low = t.toLowerCase();
+      if (low.startsWith('magnet:')) {
+        await showNovaDialog<bool>(
+          context: context,
+          builder: (_) => AddTorrentDialog(initialMagnet: t),
+        );
+        continue;
+      }
+      if (low.endsWith('.torrent')) {
+        var path = t;
+        if (low.startsWith('file://')) {
+          try {
+            path = Uri.parse(t).toFilePath();
+          } catch (_) {}
+        }
+        final file = File(path);
+        if (file.existsSync()) {
+          final bytes = await file.readAsBytes();
+          if (!mounted) return;
+          await showNovaDialog<bool>(
+            context: context,
+            builder: (_) => AddTorrentDialog(initialTorrentBytes: bytes),
+          );
+        }
+        continue;
+      }
+      if (low.startsWith('http://') || low.startsWith('https://')) {
+        await _openAddUrlDialog(initialUrl: t);
+      }
+    }
   }
 
   Future<void> _exitApp() async {
@@ -329,7 +476,8 @@ class _MainWindowState extends ConsumerState<MainWindow>
       } catch (_) {}
     }
     await _tray?.dispose();
-    if (!kIsWeb && Platform.isWindows) {
+    await LinuxSingleInstance.dispose();
+    if (isDesktopWindowManaged) {
       await windowManager.setPreventClose(false);
       await windowManager.close();
     }
@@ -372,7 +520,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
       return;
     }
     TimelineTrace.log('main_ui', req.captureId, 'capture_dialog_shown');
-    if (!kDemoMode && !kIsWeb && Platform.isWindows) {
+    if (!kDemoMode && isDesktopWindowManaged) {
       final keepStandby =
           ref.read(downloadsProvider).settings.keepProgressStandby;
       _progressLauncher.scheduleStandby(
@@ -499,6 +647,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
     _captureSub?.cancel();
     _videoSub?.cancel();
     _uiCommandSub?.cancel();
+    _singleInstanceSub?.cancel();
     _standbyPrefSub?.close();
     try {
       _progressLauncher.disposeStandby(ref.read(daemonServiceProvider).api);
@@ -510,7 +659,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
   }
 
   void _handleAutoProgressItem(DownloadItem item) {
-    if (kDemoMode || kIsWeb || !Platform.isWindows) return;
+    if (kDemoMode || !isDesktopWindowManaged) return;
     final downloadId = item.id;
     bool isStillActive() {
       final current = ref.read(downloadsProvider).byId[downloadId] ?? item;
@@ -605,7 +754,7 @@ class _MainWindowState extends ConsumerState<MainWindow>
   }
 
   Future<void> _openProgressDialog(DownloadItem item) async {
-    if (!kDemoMode && !kIsWeb && Platform.isWindows) {
+    if (!kDemoMode && isDesktopWindowManaged) {
       final settings = ref.read(downloadsProvider).settings;
       await _progressLauncher.openForDownload(
         item.id,
@@ -637,10 +786,21 @@ class _MainWindowState extends ConsumerState<MainWindow>
   }
 
   Future<void> _openOptionsDialog() async {
-    await showNovaDialog<bool>(
+    final saved = await showNovaDialog<bool>(
       context: context,
       builder: (_) => const OptionsDialog(),
     );
+    if (saved == true && Platform.isLinux && mounted) {
+      final custom = await loadUseCustomTitleBarPref();
+      if (custom != _useCustomTitleBar && mounted) {
+        setState(() => _useCustomTitleBar = custom);
+        try {
+          await windowManager.setTitleBarStyle(
+            custom ? TitleBarStyle.hidden : TitleBarStyle.normal,
+          );
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> _openBrowserSetupDialog({
@@ -671,6 +831,10 @@ class _MainWindowState extends ConsumerState<MainWindow>
       }
       return;
     }
+    if (Platform.isLinux) {
+      await openLinuxPath(item.filePath);
+      return;
+    }
     final uri = Uri.file(item.filePath);
     if (!await launchUrl(uri)) {
       if (Platform.isWindows) {
@@ -694,6 +858,10 @@ class _MainWindowState extends ConsumerState<MainWindow>
       await Process.start('explorer.exe', <String>[dir]);
       return;
     }
+    if (Platform.isLinux) {
+      await showLinuxFileInFolder(item.filePath);
+      return;
+    }
     await launchUrl(Uri.directory(File(item.filePath).parent.path));
   }
 
@@ -708,6 +876,8 @@ class _MainWindowState extends ConsumerState<MainWindow>
     }
     if (Platform.isWindows) {
       await Process.start('explorer.exe', <String>[logsDir]);
+    } else if (Platform.isLinux) {
+      await openLinuxPath(logsDir);
     } else {
       await launchUrl(Uri.directory(logsDir));
     }
@@ -718,6 +888,8 @@ class _MainWindowState extends ConsumerState<MainWindow>
     if (root.isEmpty) return;
     if (Platform.isWindows) {
       await Process.start('explorer.exe', <String>[root]);
+    } else if (Platform.isLinux) {
+      await openLinuxPath(root);
     } else {
       await launchUrl(Uri.directory(root));
     }
@@ -1061,16 +1233,35 @@ class _MainWindowState extends ConsumerState<MainWindow>
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    // Custom 36 px title bar with inline menu bar
-                    NovaTitleBar(
-                      menuBar: _buildMenuBar(
-                        context,
-                        selectedItems: selectedItems,
-                        currentTheme: state.settings.theme,
-                        currentLang:
-                            normalizeLanguageCode(state.settings.language),
+                    // Custom 36 px title bar on Windows (or Linux when opted in);
+                    // native GTK title bar + clean menu bar on Linux by default.
+                    if (!Platform.isLinux || _useCustomTitleBar)
+                      NovaTitleBar(
+                        menuBar: _buildMenuBar(
+                          context,
+                          selectedItems: selectedItems,
+                          currentTheme: state.settings.theme,
+                          currentLang:
+                              normalizeLanguageCode(state.settings.language),
+                        ),
+                      )
+                    else
+                      Container(
+                        height: NovaDimens.titleBarHeight,
+                        color: scheme.surfaceContainerLow,
+                        padding: const EdgeInsetsDirectional.only(
+                          start: NovaSpace.s8,
+                          end: NovaSpace.s8,
+                        ),
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _buildMenuBar(
+                          context,
+                          selectedItems: selectedItems,
+                          currentTheme: state.settings.theme,
+                          currentLang:
+                              normalizeLanguageCode(state.settings.language),
+                        ),
                       ),
-                    ),
                     const Divider(height: 1),
                     // Redesigned 56 px button desktop toolbar
                     _buildToolbar(

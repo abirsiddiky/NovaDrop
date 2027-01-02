@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=NovaDrop
+GenericName=Download Manager
+Comment=Fast, open-source multi-segment desktop download manager
+Exec=novadrop-ui %U
+Icon=io.github.abirsiddiky.NovaDrop
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;
+StartupNotify=true
+StartupWMClass=io.github.abirsiddiky.NovaDrop
+Keywords=download;manager;torrent;magnet;video;http;

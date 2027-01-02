@@ -3,10 +3,10 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../core/platform_linux.dart';
 import '../../l10n/app_localizations.dart';
 
 /// Localized labels passed into the native Windows system tray menu.
@@ -64,31 +64,50 @@ class NovaTrayController with TrayListener, WindowListener {
 
   bool _initialized = false;
   bool _isDarkTaskbar = true;
+  bool _trayAvailable = true;
+
+  /// True when a system tray host is available in this desktop session.
+  bool get trayAvailable => _trayAvailable;
 
   /// Initializes the system tray icon, context menu, and window listeners.
-  Future<void> init(TrayLabels labels, {bool isDarkTaskbar = true}) async {
-    if (_initialized || kIsWeb || !Platform.isWindows) return;
+  /// Returns whether a tray host is available (always true on Windows; checks
+  /// D-Bus `StatusNotifierWatcher` on Linux).
+  Future<bool> init(TrayLabels labels, {bool isDarkTaskbar = true}) async {
+    if (_initialized || !isDesktopWindowManaged) return _trayAvailable;
     _initialized = true;
     _isDarkTaskbar = isDarkTaskbar;
 
-    trayManager.addListener(this);
     windowManager.addListener(this);
+
+    if (Platform.isLinux) {
+      _trayAvailable = await hasLinuxStatusNotifierWatcher();
+    } else {
+      _trayAvailable = true;
+    }
+
     try {
       await windowManager.setPreventClose(true);
     } catch (_) {}
 
-    try {
-      await _applyTrayIcon();
-      await trayManager.setToolTip(labels.appTitle);
-      await updateLabels(labels);
-    } catch (_) {
-      // Tray initialization is best-effort in headless or restricted sessions.
+    if (_trayAvailable) {
+      trayManager.addListener(this);
+      try {
+        await _applyTrayIcon();
+        await trayManager.setToolTip(labels.appTitle);
+        await updateLabels(labels);
+      } catch (_) {
+        // Tray initialization is best-effort in headless or restricted sessions.
+        if (Platform.isLinux) {
+          _trayAvailable = false;
+        }
+      }
     }
+    return _trayAvailable;
   }
 
-  /// Updates the tray icon live when the Windows taskbar/system theme changes.
+  /// Updates the tray icon live when the taskbar/system theme changes.
   Future<void> updateTaskbarTheme({required bool isDarkTaskbar}) async {
-    if (!_initialized || kIsWeb || !Platform.isWindows) return;
+    if (!_initialized || !_trayAvailable || !isDesktopWindowManaged) return;
     if (_isDarkTaskbar == isDarkTaskbar) return;
     _isDarkTaskbar = isDarkTaskbar;
     try {
@@ -97,15 +116,16 @@ class NovaTrayController with TrayListener, WindowListener {
   }
 
   Future<void> _applyTrayIcon() async {
+    final ext = Platform.isWindows ? 'ico' : 'png';
     final asset = _isDarkTaskbar
-        ? 'assets/tray/tray_dark.ico'
-        : 'assets/tray/tray_light.ico';
+        ? 'assets/tray/tray_dark.$ext'
+        : 'assets/tray/tray_light.$ext';
     await trayManager.setIcon(asset);
   }
 
   /// Rebuilds the tray menu when the interface language changes.
   Future<void> updateLabels(TrayLabels labels) async {
-    if (!_initialized || kIsWeb || !Platform.isWindows) return;
+    if (!_initialized || !_trayAvailable || !isDesktopWindowManaged) return;
     try {
       await trayManager.setToolTip(labels.appTitle);
       final menu = Menu(
@@ -138,22 +158,24 @@ class NovaTrayController with TrayListener, WindowListener {
 
   /// Restores and focuses the main window (even when hidden in the tray).
   Future<void> bringToFront({bool alwaysOnTop = false}) async {
-    if (kIsWeb || !Platform.isWindows) return;
+    if (!isDesktopWindowManaged) return;
     try {
-      if (await windowManager.isMinimized()) {
+      if (!isWaylandSession && await windowManager.isMinimized()) {
         await windowManager.restore();
       }
       await windowManager.show();
-      if (alwaysOnTop) {
+      if (alwaysOnTop && !isWaylandSession) {
         await windowManager.setAlwaysOnTop(true);
       }
-      await windowManager.focus();
+      if (!isWaylandSession) {
+        await windowManager.focus();
+      }
     } catch (_) {}
   }
 
   /// Clears temporary always-on-top state after a capture dialog closes.
   Future<void> clearAlwaysOnTop() async {
-    if (kIsWeb || !Platform.isWindows) return;
+    if (!isDesktopWindowManaged || isWaylandSession) return;
     try {
       await windowManager.setAlwaysOnTop(false);
     } catch (_) {}
@@ -197,7 +219,7 @@ class NovaTrayController with TrayListener, WindowListener {
 
   @override
   void onWindowClose() async {
-    if (shouldMinimizeToTray()) {
+    if (shouldMinimizeToTray() && _trayAvailable) {
       await windowManager.hide();
     } else {
       await onExitRequested();
@@ -206,8 +228,12 @@ class NovaTrayController with TrayListener, WindowListener {
 
   Future<void> dispose() async {
     if (!_initialized) return;
-    trayManager.removeListener(this);
+    if (_trayAvailable) {
+      trayManager.removeListener(this);
+      try {
+        await trayManager.destroy();
+      } catch (_) {}
+    }
     windowManager.removeListener(this);
-    await trayManager.destroy();
   }
 }

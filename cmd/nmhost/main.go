@@ -49,6 +49,8 @@ type inboundLink struct {
 func main() {
 	registerFlag := flag.Bool("register", false, "write native messaging manifests and register with browsers")
 	unregisterFlag := flag.Bool("unregister", false, "remove native messaging manifests and browser registrations")
+	statusFlag := flag.Bool("status", false, "print native messaging host registration status")
+	jsonFlag := flag.Bool("json", false, "output --status as JSON")
 	extID := flag.String("extension-id", ChromiumExtensionID, "Chromium extension ID to allow")
 	dataDir := flag.String("data-dir", "", "optional override for NovaDrop data directory")
 	showVersion := flag.Bool("version", false, "print nmhost version and exit")
@@ -56,6 +58,14 @@ func main() {
 
 	if *showVersion {
 		fmt.Printf("nmhost %s\n", version)
+		return
+	}
+
+	if *statusFlag {
+		if err := printHostStatus(*jsonFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "nmhost --status failed: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

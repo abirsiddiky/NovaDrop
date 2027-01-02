@@ -24,6 +24,18 @@ const (
 	portableFlagName = "portable.flag"
 )
 
+// Paths holds all resolved NovaDrop directories and runtime files.
+type Paths struct {
+	Portable       bool   `json:"portable"`
+	ConfigDir      string `json:"configDir"`
+	DataDir        string `json:"dataDir"`
+	LogsDir        string `json:"logsDir"`
+	RuntimeDir     string `json:"runtimeDir"`
+	DownloadsRoot  string `json:"downloadsRoot"`
+	DaemonJSONPath string `json:"daemonJsonPath"`
+	LockPath       string `json:"lockPath"`
+}
+
 var (
 	exeDirFunc       = defaultExecutableDir
 	downloadsDirFunc = osDownloadsDir
@@ -96,41 +108,151 @@ func ExecutableDir() (string, error) {
 	return exeDirFunc()
 }
 
-// DataDir returns NovaDrop's persistent data directory, creating it if needed.
-// In portable mode it uses <exeDir>/data; otherwise it uses
-// <UserConfigDir>/NovaDrop (%APPDATA%\NovaDrop on Windows).
-func DataDir() (string, error) {
-	var dir string
-	if IsPortable() {
+// ResolvePaths computes all NovaDrop paths without creating directories.
+func ResolvePaths() (Paths, error) {
+	portable := IsPortable()
+	if portable {
 		exeDir, err := exeDirFunc()
 		if err != nil {
-			return "", err
+			return Paths{}, err
 		}
-		dir = filepath.Join(exeDir, "data")
-	} else {
-		cfgDir, err := userConfigDirFn()
-		if err != nil {
-			return "", fmt.Errorf("resolve user config dir: %w", err)
-		}
-		dir = filepath.Join(cfgDir, appFolderName)
+		base := filepath.Join(exeDir, "data")
+		return Paths{
+			Portable:       true,
+			ConfigDir:      base,
+			DataDir:        base,
+			LogsDir:        filepath.Join(base, "logs"),
+			RuntimeDir:     base,
+			DownloadsRoot:  filepath.Join(base, "Downloads"),
+			DaemonJSONPath: filepath.Join(base, "daemon.json"),
+			LockPath:       filepath.Join(base, "novadropd.lock"),
+		}, nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create data dir: %w", err)
+
+	cfgDir, err := osConfigDir()
+	if err != nil {
+		return Paths{}, err
 	}
-	return dir, nil
+	dataDir, err := osDataDir()
+	if err != nil {
+		return Paths{}, err
+	}
+	logsDir, err := osLogsDir()
+	if err != nil {
+		return Paths{}, err
+	}
+	runtimeDir, err := osRuntimeDir()
+	if err != nil {
+		return Paths{}, err
+	}
+	dlDir, err := downloadsDirFunc()
+	if err != nil {
+		return Paths{}, err
+	}
+
+	return Paths{
+		Portable:       false,
+		ConfigDir:      cfgDir,
+		DataDir:        dataDir,
+		LogsDir:        logsDir,
+		RuntimeDir:     runtimeDir,
+		DownloadsRoot:  filepath.Join(dlDir, appFolderName),
+		DaemonJSONPath: filepath.Join(runtimeDir, "daemon.json"),
+		LockPath:       filepath.Join(runtimeDir, "novadropd.lock"),
+	}, nil
 }
 
-// LogsDir returns the log directory inside DataDir, creating it on demand.
-func LogsDir() (string, error) {
-	dataDir, err := DataDir()
+// ConfigDir returns NovaDrop's configuration directory, creating it if needed.
+// On Linux: $XDG_CONFIG_HOME/NovaDrop (default ~/.config/NovaDrop).
+// On Windows: %APPDATA%\NovaDrop. In portable mode: <exeDir>/data.
+func ConfigDir() (string, error) {
+	p, err := ResolvePaths()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(dataDir, "logs")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(p.ConfigDir, 0o755); err != nil {
+		return "", fmt.Errorf("create config dir: %w", err)
+	}
+	return p.ConfigDir, nil
+}
+
+// DataDir returns NovaDrop's persistent data directory, creating it if needed.
+// On Linux: $XDG_DATA_HOME/NovaDrop (default ~/.local/share/NovaDrop).
+// On Windows: %APPDATA%\NovaDrop. In portable mode: <exeDir>/data.
+func DataDir() (string, error) {
+	p, err := ResolvePaths()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(p.DataDir, 0o755); err != nil {
+		return "", fmt.Errorf("create data dir: %w", err)
+	}
+	return p.DataDir, nil
+}
+
+// LogsDir returns the log directory, creating it on demand.
+// On Linux: $XDG_STATE_HOME/NovaDrop/logs (default ~/.local/state/NovaDrop/logs).
+// On Windows: %APPDATA%\NovaDrop\logs. In portable mode: <exeDir>/data/logs.
+func LogsDir() (string, error) {
+	p, err := ResolvePaths()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(p.LogsDir, 0o755); err != nil {
 		return "", fmt.Errorf("create logs dir: %w", err)
 	}
-	return dir, nil
+	return p.LogsDir, nil
+}
+
+// RuntimeDir returns the runtime directory for daemon.json and novadropd.lock,
+// creating it with safe permissions (0700 and owner verification on Linux).
+// On Linux: $XDG_RUNTIME_DIR/novadrop, fallback /tmp/novadrop-<uid>.
+// On Windows: %APPDATA%\NovaDrop. In portable mode: <exeDir>/data.
+func RuntimeDir() (string, error) {
+	p, err := ResolvePaths()
+	if err != nil {
+		return "", err
+	}
+	if err := ensureRuntimeDir(p.RuntimeDir, p.Portable); err != nil {
+		return "", err
+	}
+	return p.RuntimeDir, nil
+}
+
+// DaemonJSONPath resolves daemon.json, honoring an explicit dataDirOverride.
+func DaemonJSONPath(dataDirOverride string) (string, error) {
+	if strings.TrimSpace(dataDirOverride) != "" {
+		return filepath.Join(dataDirOverride, "daemon.json"), nil
+	}
+	dir, err := RuntimeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "daemon.json"), nil
+}
+
+// LockPath resolves novadropd.lock, honoring an explicit dataDirOverride.
+func LockPath(dataDirOverride string) (string, error) {
+	if strings.TrimSpace(dataDirOverride) != "" {
+		return filepath.Join(dataDirOverride, "novadropd.lock"), nil
+	}
+	dir, err := RuntimeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "novadropd.lock"), nil
+}
+
+// LogsDirFor resolves the logs directory, honoring an explicit dataDirOverride.
+func LogsDirFor(dataDirOverride string) (string, error) {
+	if strings.TrimSpace(dataDirOverride) != "" {
+		dir := filepath.Join(dataDirOverride, "logs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", fmt.Errorf("create logs dir: %w", err)
+		}
+		return dir, nil
+	}
+	return LogsDir()
 }
 
 // DownloadsRoot returns the root folder where NovaDrop saves downloaded files,
@@ -138,24 +260,14 @@ func LogsDir() (string, error) {
 // so nothing is written outside the application folder; otherwise it resolves
 // to <OS Downloads folder>/NovaDrop.
 func DownloadsRoot() (string, error) {
-	var root string
-	if IsPortable() {
-		exeDir, err := exeDirFunc()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(exeDir, "data", "Downloads")
-	} else {
-		dlDir, err := downloadsDirFunc()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(dlDir, appFolderName)
+	p, err := ResolvePaths()
+	if err != nil {
+		return "", err
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(p.DownloadsRoot, 0o755); err != nil {
 		return "", fmt.Errorf("create downloads root: %w", err)
 	}
-	return root, nil
+	return p.DownloadsRoot, nil
 }
 
 // CategoryDir returns the category subdirectory under DownloadsRoot, creating

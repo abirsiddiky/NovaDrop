@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+# Stop any running NovaDrop processes across all users before files are removed
+# or upgraded. Must never fail the package operation.
+if command -v pkill >/dev/null 2>&1; then
+  pkill -TERM -x novadrop_ui >/dev/null 2>&1 || true
+  pkill -TERM -x novadropd >/dev/null 2>&1 || true
+  pkill -TERM -x nmhost >/dev/null 2>&1 || true
+  sleep 1 || true
+  pkill -KILL -x novadrop_ui >/dev/null 2>&1 || true
+  pkill -KILL -x novadropd >/dev/null 2>&1 || true
+  pkill -KILL -x nmhost >/dev/null 2>&1 || true
+fi
+
+exit 0

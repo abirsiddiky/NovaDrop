@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -55,15 +54,11 @@ func (c *daemonClient) resolveEndpoint() (string, string, error) {
 	if c.baseURL != "" && c.token != "" {
 		return c.baseURL, c.token, nil
 	}
-	dir := c.dataDir
-	if dir == "" {
-		var err error
-		dir, err = appdirs.DataDir()
-		if err != nil {
-			return "", "", fmt.Errorf("resolve NovaDrop data directory: %w", err)
-		}
+	infoPath, err := appdirs.DaemonJSONPath(c.dataDir)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve NovaDrop runtime directory: %w", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "daemon.json"))
+	raw, err := os.ReadFile(infoPath)
 	if err != nil {
 		return "", "", errors.New("NovaDrop daemon is not running (daemon.json not found)")
 	}

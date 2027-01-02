@@ -3,10 +3,14 @@
 
 # Compiled binaries and archives
 bin/
+build/
 dist/
 *.exe
 *.dll
 *.zip
+*.tar.gz
+*.deb
+*.AppImage
 
 # Flutter / Dart build & tooling artifacts
 app/build/

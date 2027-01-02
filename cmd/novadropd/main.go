@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,11 +55,42 @@ func failExit(logger *log.Logger, format string, args ...any) {
 }
 
 func main() {
+	configureProcessSignals()
+
 	noUILaunch := flag.Bool("no-ui-launch", false, "disable launching novadrop_ui automatically on capture requests")
 	dataDirOverride := flag.String("data-dir", "", "optional override for NovaDrop data directory")
+	printPaths := flag.Bool("print-paths", false, "print resolved NovaDrop paths as JSON and exit")
+	showVersion := flag.Bool("version", false, "print novadropd version and exit")
 	flag.Parse()
 
-	dataDir := *dataDirOverride
+	if *showVersion {
+		fmt.Printf("novadropd %s\n", version)
+		return
+	}
+
+	if *printPaths {
+		paths, err := appdirs.ResolvePaths()
+		if err != nil {
+			failExit(nil, "cannot resolve paths: %v", err)
+		}
+		if strings.TrimSpace(*dataDirOverride) != "" {
+			d := filepath.Clean(*dataDirOverride)
+			paths.ConfigDir = d
+			paths.DataDir = d
+			paths.LogsDir = filepath.Join(d, "logs")
+			paths.RuntimeDir = d
+			paths.DaemonJSONPath = filepath.Join(d, "daemon.json")
+			paths.LockPath = filepath.Join(d, "novadropd.lock")
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(paths); err != nil {
+			failExit(nil, "cannot encode paths: %v", err)
+		}
+		return
+	}
+
+	dataDir := strings.TrimSpace(*dataDirOverride)
 	if dataDir == "" {
 		var err error
 		dataDir, err = appdirs.DataDir()
@@ -69,8 +101,19 @@ func main() {
 		failExit(nil, "cannot create data dir: %v", err)
 	}
 
-	daemonJSONPath := filepath.Join(dataDir, "daemon.json")
-	lockPath := filepath.Join(dataDir, "novadropd.lock")
+	daemonJSONPath, err := appdirs.DaemonJSONPath(*dataDirOverride)
+	if err != nil {
+		failExit(nil, "cannot resolve runtime dir: %v", err)
+	}
+	lockPath, err := appdirs.LockPath(*dataDirOverride)
+	if err != nil {
+		failExit(nil, "cannot resolve lock path: %v", err)
+	}
+	logsDir, err := appdirs.LogsDirFor(*dataDirOverride)
+	if err != nil {
+		failExit(nil, "cannot resolve logs dir: %v", err)
+	}
+	logPath := filepath.Join(logsDir, "novadropd.log")
 
 	lock, err := acquireInstanceLock(lockPath)
 	if errors.Is(err, errInstanceAlreadyRunning) {
@@ -79,7 +122,7 @@ func main() {
 			msg = fmt.Sprintf("NovaDrop daemon already running on port %d", info.Port)
 		}
 		fmt.Fprintln(os.Stderr, msg)
-		appendLogLine(filepath.Join(dataDir, "logs", "novadropd.log"), msg)
+		appendLogLine(logPath, msg)
 		os.Exit(0)
 	}
 	if err != nil {
@@ -87,10 +130,8 @@ func main() {
 	}
 	defer func() {
 		lock.Release()
-		_ = os.Remove(lockPath)
 	}()
 
-	logPath := filepath.Join(dataDir, "logs", "novadropd.log")
 	logWriter, err := newRotatingFileWriter(logPath, logMaxFileBytes, logMaxFiles)
 	if err != nil {
 		failExit(nil, "cannot open log file: %v", err)
@@ -325,19 +366,38 @@ func writeDaemonInfo(path string, info daemonInfo) error {
 }
 
 func launchUIWithArgs(args ...string) error {
-	exeDir, err := appdirs.ExecutableDir()
-	if err != nil {
-		return err
+	var uiPath string
+	if override := strings.TrimSpace(os.Getenv("NOVADROP_UI_PATH")); override != "" {
+		if fi, err := os.Stat(override); err == nil && !fi.IsDir() {
+			uiPath = override
+		}
 	}
-	uiName := "novadrop_ui"
-	if runtime.GOOS == "windows" {
-		uiName += ".exe"
-	}
-	uiPath := filepath.Join(exeDir, uiName)
-	if _, err := os.Stat(uiPath); err != nil {
-		return fmt.Errorf("UI binary not found at %s: %w", uiPath, err)
+	if uiPath == "" {
+		exeDir, err := appdirs.ExecutableDir()
+		if err != nil {
+			return err
+		}
+		uiName := "novadrop_ui"
+		if runtime.GOOS == "windows" {
+			uiName += ".exe"
+		}
+		candidate := filepath.Join(exeDir, uiName)
+		if _, err := os.Stat(candidate); err == nil {
+			uiPath = candidate
+		} else if runtime.GOOS != "windows" {
+			for _, bin := range []string{"novadrop-ui", "novadrop_ui"} {
+				if found, lookErr := exec.LookPath(bin); lookErr == nil && found != "" {
+					uiPath = found
+					break
+				}
+			}
+		}
+		if uiPath == "" {
+			return fmt.Errorf("UI binary not found at %s", candidate)
+		}
 	}
 	cmd := exec.Command(uiPath, args...)
+	configureDetachedCmd(cmd)
 	return cmd.Start()
 }
 

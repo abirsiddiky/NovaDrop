@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.abirsiddiky.NovaDrop</id>
+  <name>NovaDrop</name>
+  <summary>Multi-segment desktop download manager</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.abirsiddiky">
+    <name>NovaDrop Contributors</name>
+  </developer>
+  <launchable type="desktop-id">io.github.abirsiddiky.NovaDrop.desktop</launchable>
+  <url type="homepage">https://github.com/abirsiddiky/NovaDrop</url>
+  <url type="bugtracker">https://github.com/abirsiddiky/NovaDrop/issues</url>
+  <url type="vcs-browser">https://github.com/abirsiddiky/NovaDrop</url>
+  <description>
+    <p>
+      NovaDrop is a free, open-source multi-segment desktop download manager
+      built with a pure-Go background daemon and a Material 3 Flutter desktop
+      interface.
+    </p>
+    <p>
+      Features include parallel segmented HTTP/HTTPS downloads with dynamic work
+      stealing, crash-safe resume, browser capture via Manifest V3 native
+      messaging, scheduled download queues, external yt-dlp and ffmpeg video
+      downloading, BitTorrent and magnet support, a command-line interface, and
+      an MCP server for AI assistants.
+    </p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>NovaDrop main desktop window</caption>
+      <image>https://raw.githubusercontent.com/abirsiddiky/NovaDrop/main/docs/photo/main.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Multi-segment download progress window</caption>
+      <image>https://raw.githubusercontent.com/abirsiddiky/NovaDrop/main/docs/photo/progress.png</image>
+    </screenshot>
+  </screenshots>
+  <provides>
+    <binary>novadrop-ui</binary>
+    <binary>novadrop</binary>
+    <mediatype>x-scheme-handler/magnet</mediatype>
+    <mediatype>application/x-bittorrent</mediatype>
+  </provides>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.1" date="2026-12-15">
+      <description>
+        <p>Linux desktop port with XDG support, Wayland and X11 compatibility, browser integration, and native packages.</p>
+      </description>
+    </release>
+  </releases>
+</component>

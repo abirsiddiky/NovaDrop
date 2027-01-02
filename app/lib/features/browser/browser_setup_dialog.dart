@@ -340,7 +340,10 @@ class _BrowserSetupDialogState extends ConsumerState<BrowserSetupDialog> {
                 if (i > 0) const SizedBox(height: NovaSpace.s12),
                 BrowserIntegrationCard(
                   browser: browsers[i],
-                  presence: presenceByBrowser[browsers[i].id],
+                  presence: presenceByBrowser[browsers[i].id] ??
+                      (browsers[i].id == 'chromium'
+                          ? presenceByBrowser['chrome']
+                          : null),
                   expanded: _expandedIds.contains(browsers[i].id),
                   extensionDir: _extensionDir,
                   testDownloadUrl: widget.testDownloadUrl,
@@ -586,6 +589,17 @@ class BrowserIntegrationCard extends StatelessWidget {
                           ),
                       ],
                     ),
+                    if (browser.isSandboxed) ...<Widget>[
+                      const SizedBox(height: NovaSpace.s4),
+                      Text(
+                        l10n.linuxBrowserSandboxedNote(browser.sandboxKind!),
+                        style: NovaType.style(
+                          size: NovaType.caption,
+                          color: nova.statusWarning,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

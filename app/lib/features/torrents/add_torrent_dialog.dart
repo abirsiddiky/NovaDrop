@@ -135,7 +135,9 @@ class _AddTorrentDialogState extends ConsumerState<AddTorrentDialog> {
           title: l10n.dialogTorrentAllowTitle,
           showCloseButton: false,
           body: Text(
-            l10n.dialogTorrentAllowBody,
+            Platform.isLinux
+                ? l10n.dialogTorrentAllowBodyLinux
+                : l10n.dialogTorrentAllowBody,
             style: NovaType.style(
               size: NovaType.body,
               color: nova.textSecondary,

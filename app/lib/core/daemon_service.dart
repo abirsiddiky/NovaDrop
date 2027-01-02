@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
 import 'events_service.dart';
+import 'paths.dart';
+import 'platform_linux.dart';
 
 /// Daemon discovery and connection status snapshot.
 enum DaemonStatus { connecting, connected, disconnected }
@@ -74,9 +76,9 @@ class DaemonService extends StateNotifier<DaemonState> {
   bool _restarting = false;
   bool _disposed = false;
 
-  /// Resolves `daemon.json` from `%APPDATA%\NovaDrop` (or `.\data` next to the
-  /// executable when `portable.flag` exists), launches `novadropd.exe` if
-  /// `/health` fails, and retries 10 times at 300 ms intervals.
+  /// Resolves `daemon.json` via [NovaDropPaths] (XDG runtime dir on Linux,
+  /// `%APPDATA%\NovaDrop` on Windows, or `./data` in portable mode), launches
+  /// `novadropd` if `/health` fails, and retries 10 times at 300 ms intervals.
   Future<void> initialize() async {
     if (_disposed) return;
     _watchdogTimer?.cancel();
@@ -87,14 +89,24 @@ class DaemonService extends StateNotifier<DaemonState> {
     );
 
     final exeDir = File(Platform.resolvedExecutable).parent.path;
-    final portableFlag = File('$exeDir${Platform.pathSeparator}portable.flag');
-    final isPortable = portableFlag.existsSync();
-    final dataDir = _resolveDataDir(exeDir, isPortable);
-    final infoFile = File('$dataDir${Platform.pathSeparator}daemon.json');
+    final paths = NovaDropPaths.resolve();
+    final isPortable = paths.portable;
+    final dataDir = paths.dataDir;
+    final infoFile = File(paths.daemonJsonPath);
+
+    // In AppImage mode, copy Go binaries into persistent DataDir/bin/<ver>/
+    // so novadropd and nmhost survive after the AppImage mount disappears.
+    String? appImageBinDir;
+    if (Platform.isLinux && NovaDropPaths.isAppImage()) {
+      appImageBinDir = await ensureAppImagePersistentBinaries(
+        exeDirOverride: exeDir,
+        pathsOverride: paths,
+      );
+    }
 
     var found = await _tryReadAndVerify(infoFile);
     if (found == null) {
-      await _launchDaemon(exeDir);
+      await _launchDaemon(exeDir, paths, binDirOverride: appImageBinDir);
       for (var attempt = 0; attempt < 10; attempt++) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
         if (_disposed) return;
@@ -104,10 +116,12 @@ class DaemonService extends StateNotifier<DaemonState> {
     }
 
     if (found == null) {
+      final daemonName = Platform.isWindows ? 'novadropd.exe' : 'novadropd';
+      final uiName = Platform.isWindows ? 'novadrop_ui.exe' : 'novadrop_ui';
       state = DaemonState(
         status: DaemonStatus.disconnected,
         error:
-            'Unable to reach novadropd. Ensure novadropd.exe is next to novadrop_ui.exe.',
+            'Unable to reach $daemonName. Ensure $daemonName is next to $uiName.',
         isPortable: isPortable,
         daemonUnresponsive: true,
         dataDir: dataDir,
@@ -190,13 +204,8 @@ class DaemonService extends StateNotifier<DaemonState> {
     if (_disposed || _restarting) return;
     _restarting = true;
     try {
-      final exeDir = File(Platform.resolvedExecutable).parent.path;
-      final isPortable =
-          File('$exeDir${Platform.pathSeparator}portable.flag').existsSync();
-      final dataDir = state.dataDir.isNotEmpty
-          ? state.dataDir
-          : _resolveDataDir(exeDir, isPortable);
-      final infoFile = File('$dataDir${Platform.pathSeparator}daemon.json');
+      final paths = NovaDropPaths.resolve();
+      final infoFile = File(paths.daemonJsonPath);
 
       var pidToKill = state.daemonPid;
       if (infoFile.existsSync()) {
@@ -238,27 +247,7 @@ class DaemonService extends StateNotifier<DaemonState> {
 
   /// Returns the daemon logs directory path for "Open diagnostics".
   String diagnosticsLogsDir() {
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    final isPortable =
-        File('$exeDir${Platform.pathSeparator}portable.flag').existsSync();
-    final dataDir = state.dataDir.isNotEmpty
-        ? state.dataDir
-        : _resolveDataDir(exeDir, isPortable);
-    return '$dataDir${Platform.pathSeparator}logs';
-  }
-
-  String _resolveDataDir(String exeDir, bool isPortable) {
-    if (isPortable) {
-      return '$exeDir${Platform.pathSeparator}data';
-    }
-    if (Platform.isWindows) {
-      final appData = Platform.environment['APPDATA'];
-      if (appData != null && appData.isNotEmpty) {
-        return '$appData\\NovaDrop';
-      }
-    }
-    final home = Platform.environment['HOME'] ?? exeDir;
-    return '$home/.config/NovaDrop';
+    return NovaDropPaths.resolve().logsDir;
   }
 
   Future<({ApiClient client, int? pid})?> _tryReadAndVerify(
@@ -283,20 +272,65 @@ class DaemonService extends StateNotifier<DaemonState> {
     }
   }
 
-  Future<void> _launchDaemon(String exeDir) async {
+  Future<void> _launchDaemon(
+    String exeDir,
+    NovaDropPaths paths, {
+    String? binDirOverride,
+  }) async {
     final binary = Platform.isWindows ? 'novadropd.exe' : 'novadropd';
-    final adjacent = File('$exeDir${Platform.pathSeparator}$binary');
-    final command = adjacent.existsSync() ? adjacent.path : binary;
+    String command = binary;
+    if (binDirOverride != null && binDirOverride.isNotEmpty) {
+      final persistent = File('$binDirOverride/$binary');
+      if (persistent.existsSync()) {
+        command = persistent.path;
+      }
+    }
+    if (command == binary) {
+      final adjacent = File('$exeDir${Platform.pathSeparator}$binary');
+      if (adjacent.existsSync()) {
+        command = adjacent.path;
+      }
+    }
+
+    final childEnv = Map<String, String>.of(Platform.environment);
+    if (Platform.isLinux) {
+      childEnv['NOVADROP_UI_PATH'] = resolveLinuxLaunchCommand();
+      if (NovaDropPaths.isAppImage()) {
+        childEnv['NOVADROP_APPIMAGE'] = '1';
+      }
+      // Ensure logs dir exists and spawn detached (Setsid) with stdio
+      // redirected to novadropd.log via sh -c exec on POSIX, or directly via
+      // ProcessStartMode.detached.
+      try {
+        await Directory(paths.logsDir).create(recursive: true);
+        final logPath = '${paths.logsDir}/novadropd.log';
+        final quotedCmd = _shQuote(command);
+        final quotedLog = _shQuote(logPath);
+        await Process.start(
+          '/bin/sh',
+          <String>['-c', 'exec $quotedCmd </dev/null >>$quotedLog 2>&1'],
+          environment: childEnv,
+          mode: ProcessStartMode.detached,
+        );
+        return;
+      } catch (_) {
+        // Fall back to direct detached Process.start below.
+      }
+    }
+
     try {
       await Process.start(
         command,
         const <String>[],
+        environment: childEnv,
         mode: ProcessStartMode.detached,
       );
     } catch (_) {
       // Retry loop reports the failure cleanly if daemon remains unreachable.
     }
   }
+
+  static String _shQuote(String s) => "'${s.replaceAll("'", "'\\''")}'";
 
   @override
   void dispose() {

@@ -3,6 +3,7 @@ package appdirs
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -53,6 +54,13 @@ func TestPortableModeDirs(t *testing.T) {
 	userConfigDirFn = func() (string, error) { return tmpCfg, nil }
 	downloadsDirFunc = func() (string, error) { return tmpDl, nil }
 
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_CONFIG_HOME", tmpCfg)
+		t.Setenv("XDG_DATA_HOME", filepath.Join(tmpCfg, "share"))
+		t.Setenv("XDG_STATE_HOME", filepath.Join(tmpCfg, "state"))
+		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmpCfg, "run"))
+	}
+
 	// Standard mode (no portable.flag)
 	if IsPortable() {
 		t.Fatal("expected IsPortable=false without portable.flag")
@@ -61,8 +69,12 @@ func TestPortableModeDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DataDir standard: %v", err)
 	}
-	if dataDir != filepath.Join(tmpCfg, "NovaDrop") {
-		t.Errorf("standard DataDir = %q, want %q", dataDir, filepath.Join(tmpCfg, "NovaDrop"))
+	wantDataDir := filepath.Join(tmpCfg, "NovaDrop")
+	if runtime.GOOS == "linux" {
+		wantDataDir = filepath.Join(tmpCfg, "share", "NovaDrop")
+	}
+	if dataDir != wantDataDir {
+		t.Errorf("standard DataDir = %q, want %q", dataDir, wantDataDir)
 	}
 	dlRoot, err := DownloadsRoot()
 	if err != nil {

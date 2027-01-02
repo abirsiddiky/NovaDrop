@@ -164,6 +164,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
+	isProbeRange := rangeHeader == "bytes=0-0"
+
 	if s.cfg.MaxConns > 0 {
 		cur := s.activeConns.Add(1)
 		if int(cur) > s.cfg.MaxConns {
@@ -173,7 +176,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		defer s.activeConns.Add(-1)
 		s.recordPeakConns(cur)
-	} else {
+	} else if !isProbeRange {
 		cur := s.activeConns.Add(1)
 		defer s.activeConns.Add(-1)
 		s.recordPeakConns(cur)
@@ -182,7 +185,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := int64(0)
 	end := totalSize - 1
 	statusCode := http.StatusOK
-	rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
 
 	if !s.cfg.NoRanges && rangeHeader != "" && ifRangeMatches(r.Header.Get("If-Range"), etag, s.lastModified) {
 		rStart, rEnd, ok := parseSingleByteRange(rangeHeader, totalSize)
@@ -210,7 +212,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	bytesPerSec := s.cfg.BytesPerSec
-	isProbeRange := rangeHeader == "bytes=0-0"
 	if s.cfg.SlowFirstConn && !isProbeRange {
 		seq := s.downloadGetSeq.Add(1)
 		baseRate := bytesPerSec

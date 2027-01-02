@@ -179,6 +179,9 @@ func normalizeRequestedTools(requested []string, current video.ToolStatus, sourc
 	if !current.Ffmpeg.Installed {
 		addIfAvailable("ffmpeg")
 	}
+	if !current.Deno.Installed {
+		addIfAvailable("deno")
+	}
 	return out
 }
 

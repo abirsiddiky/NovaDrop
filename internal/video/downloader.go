@@ -199,7 +199,14 @@ func (r *Runner) runOnce(ctx context.Context, status ToolStatus, headers map[str
 	beforePartials := snapshotPartials(r.cfg.SaveDir)
 
 	cmd := exec.CommandContext(runCtx, status.YtDlpPath, args...)
-	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+	extraDirs := []string{filepath.Dir(status.YtDlpPath)}
+	if status.DenoPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(status.DenoPath))
+	}
+	if status.FfmpegPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(status.FfmpegPath))
+	}
+	cmd.Env = buildVideoChildEnv(extraDirs...)
 	configureChildCmd(cmd)
 
 	stdoutPipe, err := cmd.StdoutPipe()

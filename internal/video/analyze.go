@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -121,28 +122,36 @@ func Analyze(
 		err     error
 	)
 
+	extraDirs := []string{filepath.Dir(status.YtDlpPath)}
+	if status.DenoPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(status.DenoPath))
+	}
+	if status.FfmpegPath != "" {
+		extraDirs = append(extraDirs, filepath.Dir(status.FfmpegPath))
+	}
+
 	if hasBrowserHeaders && isYouTubeURL(pageURL) {
 		// On YouTube, raw browser cookies/UA frequently trigger SABR/format
 		// errors ("Requested format is not available"). Try clean yt-dlp first
 		// (matching direct app analysis), and fall back to browser cookies only
 		// when YouTube asks for sign-in / age verification / membership.
-		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, pageURL, nil)
+		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, extraDirs, pageURL, nil)
 		if err != nil && !errors.Is(err, ErrDRMProtected) && looksLikeAuthRequiredError(err.Error()) {
-			if retryJSON, retryErr := runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, pageURL, headers); retryErr == nil {
+			if retryJSON, retryErr := runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, extraDirs, pageURL, headers); retryErr == nil {
 				rawJSON, err = retryJSON, nil
 			}
 		}
 	} else if hasBrowserHeaders {
 		// On sites like Facebook/Vimeo, try with browser cookies first (needed
 		// for logged-in feeds/reels), and fall back to clean yt-dlp on failure.
-		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, pageURL, headers)
+		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, extraDirs, pageURL, headers)
 		if err != nil && !errors.Is(err, ErrDRMProtected) {
-			if retryJSON, retryErr := runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, pageURL, nil); retryErr == nil {
+			if retryJSON, retryErr := runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, extraDirs, pageURL, nil); retryErr == nil {
 				rawJSON, err = retryJSON, nil
 			}
 		}
 	} else {
-		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, pageURL, nil)
+		rawJSON, err = runYtDlpAnalyze(analyzeCtx, status.YtDlpPath, extraDirs, pageURL, nil)
 	}
 
 	if err != nil {
@@ -173,6 +182,7 @@ func Analyze(
 func runYtDlpAnalyze(
 	ctx context.Context,
 	ytDlpPath string,
+	extraPathDirs []string,
 	pageURL string,
 	headers map[string]string,
 ) ([]byte, error) {
@@ -197,7 +207,7 @@ func runYtDlpAnalyze(
 	args = append(args, pageURL)
 
 	cmd := exec.CommandContext(ctx, ytDlpPath, args...)
-	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+	cmd.Env = buildVideoChildEnv(extraPathDirs...)
 	configureChildCmd(cmd)
 
 	var stdout, stderr bytes.Buffer

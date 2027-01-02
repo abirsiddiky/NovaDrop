@@ -442,5 +442,18 @@
   "statusDiskSlowWaiting": "ডিস্ক ধীর, অপেক্ষা করা হচ্ছে...",
   "bannerDaemonNotResponding": "NovaDrop ডিমেন সাড়া দিচ্ছে না",
   "btnRestartDaemon": "ডিমেন পুনরায় চালু করুন",
-  "btnOpenDiagnostics": "ডায়াগনস্টিকস খুলুন"
+  "btnOpenDiagnostics": "ডায়াগনস্টিকস খুলুন",
+  "optStartAtLogin": "লগ ইন করার সময় NovaDrop চালু করুন",
+  "optUseCustomTitleBar": "কাস্টম টাইটেল বার ব্যবহার করুন",
+  "optAssociateMagnetTorrent": "magnet: লিঙ্ক ও .torrent ফাইল যুক্ত করুন",
+  "optAssociateSuccess": "NovaDrop এখন magnet: লিঙ্ক ও .torrent ফাইলের ডিফল্ট হ্যান্ডলার।",
+  "optAssociateFailed": "ডিফল্ট হ্যান্ডলার আপডেট করা যায়নি (xdg-mime পাওয়া যায়নি বা ব্যর্থ হয়েছে)।",
+  "dialogTorrentAllowBodyLinux": "টরেন্ট নেটওয়ার্কের মাধ্যমে সরাসরি অন্য ব্যবহারকারীদের সাথে যুক্ত হয়। ডাউনলোড আটকে থাকলে নিশ্চিত করুন আপনার ফায়ারওয়াল পিয়ার-টু-পিয়ার সংযোগ অনুমোদন করে। এটি আপনি কেবল একবারই দেখবেন।",
+  "linuxTrayMissingTitle": "সিস্টেম ট্রে উপলব্ধ নয়",
+  "linuxTrayMissingBody": "এই ডেস্কটপ সেশনে কোনো সিস্টেম ট্রে হোস্ট পাওয়া যায়নি। উইন্ডো বন্ধ করলে ট্রেতে লুকানোর বদলে NovaDrop বন্ধ হয়ে যাবে। GNOME-এ ট্রে আইকন চালু করতে AppIndicator এবং KStatusNotifierItem Support এক্সটেনশন ইনস্টল ও সক্রিয় করুন।",
+  "linuxBrowserSandboxedNote": "স্যান্ডবক্সড ব্রাউজার ({kind}): Snap এবং Flatpak ব্রাউজার হোস্ট বাইনারিতে অ্যাক্সেস সীমিত করে এবং NovaDrop-এর নেটিভ মেসেজিং হোস্টে পৌঁছাতে নাও পারে।",
+  "linuxAppImageMenuTitle": "অ্যাপ্লিকেশন মেনুতে NovaDrop যোগ করবেন?",
+  "linuxAppImageMenuBody": "একটি ডেস্কটপ লঞ্চার তৈরি করুন যাতে NovaDrop অ্যাপ্লিকেশন মেনুতে দেখা যায় এবং magnet: লিঙ্ক ও .torrent ফাইল খুলতে পারে।",
+  "linuxAppImageMenuAdd": "মেনুতে যোগ করুন",
+  "linuxAppImageMenuAdded": "NovaDrop আপনার অ্যাপ্লিকেশন মেনুতে যোগ করা হয়েছে।"
 }

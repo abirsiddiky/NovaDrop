@@ -1,0 +1,131 @@
+# nfpm configuration for NovaDrop Debian (.deb) package.
+# Invoked by tools/package-linux.sh with VERSION env var set.
+name: "novadrop"
+arch: "amd64"
+platform: "linux"
+version: "${VERSION}"
+section: "net"
+priority: "optional"
+maintainer: "NovaDrop Contributors <abirsiddiky@users.noreply.github.com>"
+description: |
+  Multi-segment desktop download manager
+  NovaDrop combines a pure-Go background download daemon (novadropd) with a
+  Material 3 Flutter desktop interface (novadrop_ui), browser native messaging
+  capture (nmhost), CLI (novadrop), and local MCP server (novadrop-mcp).
+vendor: "NovaDrop Contributors"
+homepage: "https://github.com/abirsiddiky/NovaDrop"
+
+depends:
+  - libc6
+  - libstdc++6
+  - libgcc-s1
+  - libgtk-3-0t64 | libgtk-3-0
+  - libglib2.0-0t64 | libglib2.0-0
+  - libayatana-appindicator3-1 | libappindicator3-1
+  - libdbusmenu-glib4
+  - libdbusmenu-gtk3-4
+  - libepoxy0
+  - libfontconfig1
+  - libcairo2
+  - libpango-1.0-0
+  - libgdk-pixbuf-2.0-0
+  - libx11-6
+  - libwayland-client0
+  - libwayland-egl1
+  - xdg-utils
+  - xz-utils
+
+recommends:
+  - ffmpeg
+
+contents:
+  # Application binaries & Flutter runtime bundle under /opt/novadrop
+  - src: build/linux-amd64/stage/novadrop_ui
+    dst: /opt/novadrop/novadrop_ui
+    file_info:
+      mode: 0755
+  - src: build/linux-amd64/stage/novadropd
+    dst: /opt/novadrop/novadropd
+    file_info:
+      mode: 0755
+  - src: build/linux-amd64/stage/novadrop
+    dst: /opt/novadrop/novadrop
+    file_info:
+      mode: 0755
+  - src: build/linux-amd64/stage/nmhost
+    dst: /opt/novadrop/nmhost
+    file_info:
+      mode: 0755
+  - src: build/linux-amd64/stage/novadrop-mcp
+    dst: /opt/novadrop/novadrop-mcp
+    file_info:
+      mode: 0755
+  - src: build/linux-amd64/stage/lib/
+    dst: /opt/novadrop/lib
+  - src: build/linux-amd64/stage/data/
+    dst: /opt/novadrop/data
+  - src: build/linux-amd64/stage/extension/
+    dst: /opt/novadrop/extension
+  - src: build/linux-amd64/stage/LICENSE
+    dst: /opt/novadrop/LICENSE
+    file_info:
+      mode: 0644
+  - src: build/linux-amd64/stage/THIRD_PARTY_NOTICES.md
+    dst: /opt/novadrop/THIRD_PARTY_NOTICES.md
+    file_info:
+      mode: 0644
+  - src: build/linux-amd64/stage/VERSION
+    dst: /opt/novadrop/VERSION
+    file_info:
+      mode: 0644
+
+  # Symlinks in /usr/bin
+  - src: /opt/novadrop/novadrop
+    dst: /usr/bin/novadrop
+    type: symlink
+  - src: /opt/novadrop/novadrop_ui
+    dst: /usr/bin/novadrop-ui
+    type: symlink
+
+  # Desktop entry, AppStream metainfo, and hicolor icons
+  - src: packaging/linux/io.github.abirsiddiky.NovaDrop.desktop
+    dst: /usr/share/applications/io.github.abirsiddiky.NovaDrop.desktop
+    file_info:
+      mode: 0644
+  - src: packaging/linux/io.github.abirsiddiky.NovaDrop.metainfo.xml
+    dst: /usr/share/metainfo/io.github.abirsiddiky.NovaDrop.metainfo.xml
+    file_info:
+      mode: 0644
+  - src: build/linux-amd64/pkg-work/icons/hicolor/
+    dst: /usr/share/icons/hicolor
+
+  # Debian copyright and changelog files
+  - src: packaging/linux/deb/copyright
+    dst: /usr/share/doc/novadrop/copyright
+    file_info:
+      mode: 0644
+  - src: build/linux-amd64/pkg-work/changelog.gz
+    dst: /usr/share/doc/novadrop/changelog.gz
+    file_info:
+      mode: 0644
+
+  # System-wide browser native messaging host manifests
+  - src: packaging/linux/nmhost/com.novadrop.host.chromium.json
+    dst: /etc/opt/chrome/native-messaging-hosts/com.novadrop.host.json
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: packaging/linux/nmhost/com.novadrop.host.chromium.json
+    dst: /etc/chromium/native-messaging-hosts/com.novadrop.host.json
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: packaging/linux/nmhost/com.novadrop.host.firefox.json
+    dst: /usr/lib/mozilla/native-messaging-hosts/com.novadrop.host.json
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/linux/deb/postinst
+  preremove: packaging/linux/deb/prerm
+  postremove: packaging/linux/deb/postrm
