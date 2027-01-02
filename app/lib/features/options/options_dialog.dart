@@ -14,6 +14,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/formatters.dart';
 import '../../core/models.dart';
+import '../../core/platform_linux.dart';
 import '../../core/theme.dart';
 import '../../core/timeline_trace.dart';
 import '../../core/widgets/nova_dialog.dart';
@@ -46,6 +47,9 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
   // General
   late final TextEditingController _downloadsRootCtrl;
   late bool _startWithWindows;
+  bool _useCustomTitleBar = false;
+  String? _assocNotice;
+  bool _assocError = false;
   late bool _minimizeToTray;
   late bool _askBeforeStart;
   late bool _keepDaemonRunning;
@@ -100,6 +104,12 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
 
     _downloadsRootCtrl = TextEditingController(text: s.downloadsRoot);
     _startWithWindows = s.startWithWindows;
+    if (Platform.isLinux) {
+      unawaited(() async {
+        final v = await loadUseCustomTitleBarPref();
+        if (mounted) setState(() => _useCustomTitleBar = v);
+      }());
+    }
     _minimizeToTray = s.minimizeToTray;
     _askBeforeStart = s.askBeforeStart;
     _keepDaemonRunning = s.keepDaemonRunning;
@@ -302,7 +312,12 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
         },
       );
 
-      await _syncWindowsStartupRegistry(_startWithWindows);
+      if (Platform.isWindows) {
+        await _syncWindowsStartupRegistry(_startWithWindows);
+      } else if (Platform.isLinux) {
+        await syncLinuxAutostart(_startWithWindows);
+        await saveUseCustomTitleBarPref(_useCustomTitleBar);
+      }
 
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
@@ -471,9 +486,19 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
           children: <Widget>[
             _OptionCheckRow(
               value: _startWithWindows,
-              label: l10n.optStartWithWindows,
+              label: Platform.isLinux
+                  ? l10n.optStartAtLogin
+                  : l10n.optStartWithWindows,
               onChanged: (v) => setState(() => _startWithWindows = v),
             ),
+            if (Platform.isLinux) ...<Widget>[
+              const Divider(height: 1),
+              _OptionCheckRow(
+                value: _useCustomTitleBar,
+                label: l10n.optUseCustomTitleBar,
+                onChanged: (v) => setState(() => _useCustomTitleBar = v),
+              ),
+            ],
             const Divider(height: 1),
             _OptionCheckRow(
               value: _minimizeToTray,
@@ -665,6 +690,36 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
               label: l10n.optTorrentEnabled,
               onChanged: (v) => setState(() => _torrentEnabled = v),
             ),
+            if (Platform.isLinux) ...<Widget>[
+              const SizedBox(height: NovaSpace.s8),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await registerLinuxMimeHandlers();
+                    if (!mounted) return;
+                    setState(() {
+                      _assocError = !ok;
+                      _assocNotice = ok
+                          ? l10n.optAssociateSuccess
+                          : l10n.optAssociateFailed;
+                    });
+                  },
+                  icon: const Icon(Symbols.link_rounded, size: 16),
+                  label: Text(l10n.optAssociateMagnetTorrent),
+                ),
+              ),
+              if (_assocNotice != null) ...<Widget>[
+                const SizedBox(height: NovaSpace.s4),
+                Text(
+                  _assocNotice!,
+                  style: NovaType.style(
+                    size: NovaType.caption,
+                    color: _assocError ? nova.statusError : nova.statusDone,
+                  ),
+                ),
+              ],
+            ],
             const SizedBox(height: NovaSpace.s12),
             TextField(
               controller: _torrentPortCtrl,
@@ -1077,7 +1132,10 @@ class _OptionsDialogState extends ConsumerState<OptionsDialog> {
           if (i > 0) const SizedBox(height: NovaSpace.s12),
           BrowserIntegrationCard(
             browser: browsers[i],
-            presence: presenceByBrowser[browsers[i].id],
+            presence: presenceByBrowser[browsers[i].id] ??
+                (browsers[i].id == 'chromium'
+                    ? presenceByBrowser['chrome']
+                    : null),
             expanded: _expandedBrowsers.contains(browsers[i].id),
             extensionDir: extDir,
             testDownloadUrl: kBrowserTestDownloadUrl,

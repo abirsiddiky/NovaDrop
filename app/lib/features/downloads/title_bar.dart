@@ -34,7 +34,8 @@ class NovaTitleBar extends StatefulWidget {
 class _NovaTitleBarState extends State<NovaTitleBar> with WindowListener {
   bool _isMaximized = false;
 
-  bool get _supportsWindowManager => !kIsWeb && Platform.isWindows;
+  bool get _supportsWindowManager =>
+      !kIsWeb && (Platform.isWindows || Platform.isLinux);
 
   @override
   void initState() {

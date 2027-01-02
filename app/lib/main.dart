@@ -12,6 +12,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/daemon_service.dart';
 import 'core/demo_data.dart';
+import 'core/platform_linux.dart';
 import 'core/theme.dart';
 import 'core/timeline_trace.dart';
 import 'features/downloads/downloads_provider.dart';
@@ -90,10 +91,30 @@ Future<void> main(List<String> args) async {
   final startedForCapture = isCaptureArg;
   final initialVideoRequestId = _extractOptionArg(args, '--video');
   final startMinimized = args.contains('--minimized');
+  final launchTargets = extractPositionalLaunchTargets(args);
   TimelineTrace.log(traceProc, '', 'args_parsed', <String, Object?>{
     'capture': startedForCapture,
     'minimized': startMinimized,
+    if (launchTargets.isNotEmpty) 'targets': launchTargets.length,
   });
+
+  // On Linux, enforce single main-window instance via Unix domain socket and
+  // forward positional args (magnet:, .torrent, http(s)://) to the first
+  // window. --capture, --video, and --progress stay independent processes.
+  if (!kIsWeb &&
+      Platform.isLinux &&
+      !startedForCapture &&
+      initialVideoRequestId == null) {
+    final forwarded =
+        await LinuxSingleInstance.tryForwardToRunningInstance(args);
+    if (forwarded) {
+      exit(0);
+    }
+    await LinuxSingleInstance.startServer();
+  }
+
+  final useCustomTitleBar =
+      (!kIsWeb && Platform.isLinux) ? await loadUseCustomTitleBarPref() : true;
 
   final overrides = <Override>[
     if (kDemoMode) ...<Override>[
@@ -103,24 +124,30 @@ Future<void> main(List<String> args) async {
   ];
 
   // Start window_manager configuration in parallel with runApp so the first
-  // frame renders without waiting serially on Win32 window setup (especially
-  // important for cold --capture launches).
-  if (!kIsWeb && Platform.isWindows) {
+  // frame renders without waiting serially on desktop window setup.
+  if (isDesktopWindowManaged) {
     unawaited(() async {
       await windowManager.ensureInitialized();
-      const windowOptions = WindowOptions(
-        size: Size(1180, 720),
-        minimumSize: Size(900, 560),
-        center: true,
+      final wayland = isWaylandSession;
+      final windowOptions = WindowOptions(
+        size: const Size(1180, 720),
+        minimumSize: const Size(900, 560),
+        center: !wayland,
         title: 'NovaDrop',
-        titleBarStyle: TitleBarStyle.hidden,
+        titleBarStyle:
+            useCustomTitleBar ? TitleBarStyle.hidden : TitleBarStyle.normal,
       );
       await windowManager.waitUntilReadyToShow(windowOptions, () async {
-        if (startMinimized && !startedForCapture && initialVideoRequestId == null) {
+        if (startMinimized &&
+            !startedForCapture &&
+            initialVideoRequestId == null &&
+            launchTargets.isEmpty) {
           await windowManager.hide();
         } else {
           await windowManager.show();
-          await windowManager.focus();
+          if (!wayland) {
+            await windowManager.focus();
+          }
           TimelineTrace.log(traceProc, '', 'window_shown');
         }
       });
@@ -137,6 +164,8 @@ Future<void> main(List<String> args) async {
       child: NovaDropApp(
         startedForCapture: startedForCapture,
         initialVideoRequestId: initialVideoRequestId,
+        initialLaunchTargets: launchTargets,
+        initialUseCustomTitleBar: useCustomTitleBar,
       ),
     ),
   );
@@ -148,10 +177,14 @@ class NovaDropApp extends ConsumerWidget {
     super.key,
     this.startedForCapture = false,
     this.initialVideoRequestId,
+    this.initialLaunchTargets = const <String>[],
+    this.initialUseCustomTitleBar = true,
   });
 
   final bool startedForCapture;
   final String? initialVideoRequestId;
+  final List<String> initialLaunchTargets;
+  final bool initialUseCustomTitleBar;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -185,6 +218,8 @@ class NovaDropApp extends ConsumerWidget {
       home: MainWindow(
         startedForCapture: startedForCapture,
         initialVideoRequestId: initialVideoRequestId,
+        initialLaunchTargets: initialLaunchTargets,
+        initialUseCustomTitleBar: initialUseCustomTitleBar,
       ),
     );
   }

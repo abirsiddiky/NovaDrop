@@ -442,5 +442,18 @@
   "statusDiskSlowWaiting": "ڈسک سست ہے، انتظار جاری ہے...",
   "bannerDaemonNotResponding": "NovaDrop ڈیمن جواب نہیں دے رہا",
   "btnRestartDaemon": "ڈیمن دوبارہ شروع کریں",
-  "btnOpenDiagnostics": "تشخیص کھولیں"
+  "btnOpenDiagnostics": "تشخیص کھولیں",
+  "optStartAtLogin": "لاگ ان کرتے وقت NovaDrop شروع کریں",
+  "optUseCustomTitleBar": "کسٹم ٹائٹل بار استعمال کریں",
+  "optAssociateMagnetTorrent": "magnet: لنکس اور .torrent فائلیں منسلک کریں",
+  "optAssociateSuccess": "NovaDrop اب magnet: لنکس اور .torrent فائلوں کا ڈیفالٹ ہینڈلر ہے۔",
+  "optAssociateFailed": "ڈیفالٹ ہینڈلرز اپ ڈیٹ نہیں ہو سکے (xdg-mime دستیاب نہیں یا ناکام)۔",
+  "dialogTorrentAllowBodyLinux": "ٹورینٹس نیٹ ورک پر براہ راست دوسرے صارفین سے جڑتے ہیں۔ اگر ڈاؤن لوڈز رک جائیں تو یقینی بنائیں کہ آپ کا فائر وال پیئر ٹو پیئر کنکشن کی اجازت دیتا ہے۔ یہ پیغام صرف ایک بار دکھایا جاتا ہے۔",
+  "linuxTrayMissingTitle": "سسٹم ٹرے دستیاب نہیں ہے",
+  "linuxTrayMissingBody": "اس ڈیسک ٹاپ سیشن میں کوئی سسٹم ٹرے ہوسٹ نہیں ملا۔ ونڈو بند کرنے پر NovaDrop ٹرے میں چھپنے کے بجائے بند ہو جائے گا۔ GNOME پر ٹرے آئیکن فعال کرنے کے لیے AppIndicator اور KStatusNotifierItem Support ایکسٹینشن انسٹال اور فعال کریں۔",
+  "linuxBrowserSandboxedNote": "سینڈ باکس براؤزر ({kind}): Snap اور Flatpak براؤزرز ہوسٹ پروگراموں تک رسائی محدود کرتے ہیں اور NovaDrop کے نیٹو میسجنگ ہوسٹ تک نہیں پہنچ سکتے۔",
+  "linuxAppImageMenuTitle": "ایپلیکیشن مینو میں NovaDrop شامل کریں؟",
+  "linuxAppImageMenuBody": "ڈیسک ٹاپ لانچر بنائیں تاکہ NovaDrop ایپلیکیشن مینو میں نظر آئے اور magnet: لنکس اور .torrent فائلیں کھول سکے۔",
+  "linuxAppImageMenuAdd": "مینو میں شامل کریں",
+  "linuxAppImageMenuAdded": "NovaDrop کو آپ کے ایپلیکیشن مینو میں شامل کر دیا گیا ہے۔"
 }

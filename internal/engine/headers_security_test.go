@@ -167,9 +167,31 @@ func servePayloadWithRanges(rec *hostRecorder, payload []byte, slowPerChunk time
 	})
 }
 
+type swappableHandler struct {
+	mu sync.RWMutex
+	h  http.Handler
+}
+
+func (s *swappableHandler) Set(h http.Handler) {
+	s.mu.Lock()
+	s.h = h
+	s.mu.Unlock()
+}
+
+func (s *swappableHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	h := s.h
+	s.mu.RUnlock()
+	h.ServeHTTP(w, r)
+}
+
+func setServerHandler(srv *httptest.Server, h http.Handler) {
+	srv.Config.Handler.(*swappableHandler).Set(h)
+}
+
 func startTLSServer(t *testing.T, tlsCfg *tls.Config, h http.Handler) (*httptest.Server, string) {
 	t.Helper()
-	srv := httptest.NewUnstartedServer(h)
+	srv := httptest.NewUnstartedServer(&swappableHandler{h: h})
 	srv.TLS = tlsCfg.Clone()
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -179,7 +201,7 @@ func startTLSServer(t *testing.T, tlsCfg *tls.Config, h http.Handler) (*httptest
 
 func startHTTPServer(t *testing.T, h http.Handler) (*httptest.Server, string) {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	srv := httptest.NewServer(&swappableHandler{h: h})
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
 	return srv, u.Port()
@@ -280,7 +302,7 @@ func TestHeaderRedirectPolicy(t *testing.T) {
 
 		// 2. Downloader segments
 		evilRec2 := &hostRecorder{}
-		evilSrv.Config.Handler = servePayloadWithRanges(evilRec2, payload, 0)
+		setServerHandler(evilSrv, servePayloadWithRanges(evilRec2, payload, 0))
 		dst := filepath.Join(t.TempDir(), "file.bin")
 		dl, err := NewDownloader(DownloaderConfig{
 			ID:           "dl-cross-host",
@@ -344,7 +366,7 @@ func TestHeaderRedirectPolicy(t *testing.T) {
 			t.Fatalf("LoadState: %v", err)
 		}
 		evilRecAfter := &hostRecorder{}
-		evilSrv.Config.Handler = servePayloadWithRanges(evilRecAfter, payload, 0)
+		setServerHandler(evilSrv, servePayloadWithRanges(evilRecAfter, payload, 0))
 
 		dl2, err := NewDownloaderFromState(loaded, DownloaderConfig{
 			ID:         "dl-resume",
@@ -387,7 +409,7 @@ func TestHeaderRedirectPolicy(t *testing.T) {
 		assertNoSensitiveHeaders(t, "downgrade-probe", plainRec.snapshot())
 
 		plainRec2 := &hostRecorder{}
-		plainSrv.Config.Handler = servePayloadWithRanges(plainRec2, payload, 0)
+		setServerHandler(plainSrv, servePayloadWithRanges(plainRec2, payload, 0))
 		dl, err := NewDownloader(DownloaderConfig{
 			ID:           "dl-downgrade",
 			URL:          startURL,
@@ -436,7 +458,7 @@ func TestHeaderRedirectPolicy(t *testing.T) {
 		}
 
 		altRec2 := &hostRecorder{}
-		altSrv.Config.Handler = servePayloadWithRanges(altRec2, payload, 0)
+		setServerHandler(altSrv, servePayloadWithRanges(altRec2, payload, 0))
 		dl, err := NewDownloader(DownloaderConfig{
 			ID:           "dl-alt-port",
 			URL:          startURL,
@@ -494,7 +516,7 @@ func TestHeaderRedirectPolicy(t *testing.T) {
 		}
 
 		sibRec2 := &hostRecorder{}
-		sibSrv.Config.Handler = servePayloadWithRanges(sibRec2, payload, 0)
+		setServerHandler(sibSrv, servePayloadWithRanges(sibRec2, payload, 0))
 		dl, err := NewDownloader(DownloaderConfig{
 			ID:           "dl-sibling-https",
 			URL:          startURL,

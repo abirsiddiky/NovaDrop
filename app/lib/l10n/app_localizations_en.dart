@@ -1456,4 +1456,52 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get btnOpenDiagnostics => 'Open diagnostics';
+
+  @override
+  String get optStartAtLogin => 'Start NovaDrop when I log in';
+
+  @override
+  String get optUseCustomTitleBar => 'Use custom title bar';
+
+  @override
+  String get optAssociateMagnetTorrent =>
+      'Associate magnet: links and .torrent files';
+
+  @override
+  String get optAssociateSuccess =>
+      'NovaDrop is now the default handler for magnet: links and .torrent files.';
+
+  @override
+  String get optAssociateFailed =>
+      'Could not update default handlers (xdg-mime unavailable or failed).';
+
+  @override
+  String get dialogTorrentAllowBodyLinux =>
+      'Torrents connect directly to other people over the network. Make sure your firewall permits peer-to-peer connections if downloads stay stalled. You only see this once.';
+
+  @override
+  String get linuxTrayMissingTitle => 'System tray not available';
+
+  @override
+  String get linuxTrayMissingBody =>
+      'No system tray host was detected in this desktop session. Closing the window will exit NovaDrop instead of hiding to the tray. On GNOME, install and enable the AppIndicator and KStatusNotifierItem Support extension to enable the tray icon.';
+
+  @override
+  String linuxBrowserSandboxedNote(String kind) {
+    return 'Sandboxed browser ($kind): Snap and Flatpak browsers restrict access to host binaries and may not reach NovaDrop\'s native messaging host.';
+  }
+
+  @override
+  String get linuxAppImageMenuTitle => 'Add NovaDrop to the application menu?';
+
+  @override
+  String get linuxAppImageMenuBody =>
+      'Create a desktop launcher so NovaDrop appears in your application menu and can open magnet: links and .torrent files.';
+
+  @override
+  String get linuxAppImageMenuAdd => 'Add to menu';
+
+  @override
+  String get linuxAppImageMenuAdded =>
+      'NovaDrop was added to your application menu.';
 }

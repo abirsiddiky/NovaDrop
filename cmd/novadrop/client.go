@@ -39,16 +39,10 @@ type daemonClient struct {
 }
 
 func connectOrStartDaemon(dataDirOverride string) (*daemonClient, error) {
-	dataDir := dataDirOverride
-	if dataDir == "" {
-		var err error
-		dataDir, err = appdirs.DataDir()
-		if err != nil {
-			return nil, fmt.Errorf("%w: resolve data dir: %v", ErrDaemonUnreachable, err)
-		}
+	infoPath, err := appdirs.DaemonJSONPath(dataDirOverride)
+	if err != nil {
+		return nil, fmt.Errorf("%w: resolve runtime dir: %v", ErrDaemonUnreachable, err)
 	}
-
-	infoPath := filepath.Join(dataDir, "daemon.json")
 	if c, err := tryConnect(infoPath); err == nil {
 		return c, nil
 	}
@@ -129,6 +123,7 @@ func spawnDaemon(dataDirOverride string) error {
 		args = append(args, "--data-dir", dataDirOverride)
 	}
 	cmd := exec.Command(daemonPath, args...)
+	configureDetachedDaemonCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", daemonName, err)
 	}

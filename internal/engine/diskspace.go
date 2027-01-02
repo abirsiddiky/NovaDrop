@@ -57,7 +57,10 @@ type DiskFullPrecheckError struct {
 }
 
 func (e *DiskFullPrecheckError) Error() string {
-	drive := strings.TrimRight(strings.TrimSpace(e.Drive), ":\\/")
+	drive := strings.TrimSpace(e.Drive)
+	if drive != "/" {
+		drive = strings.TrimRight(drive, ":\\/")
+	}
 	if drive == "" {
 		drive = "target"
 	}

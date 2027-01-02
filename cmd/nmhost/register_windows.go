@@ -131,3 +131,71 @@ func writeJSONFile(path string, v any) error {
 	}
 	return os.WriteFile(path, b, 0o644)
 }
+
+func printHostStatus(asJSON bool) error {
+	type entry struct {
+		Browser      string `json:"browser"`
+		Registered   bool   `json:"registered"`
+		ManifestPath string `json:"manifestPath,omitempty"`
+		HostPath     string `json:"hostPath,omitempty"`
+		HostExists   bool   `json:"hostExists"`
+	}
+	specs := []struct {
+		name string
+		key  string
+	}{
+		{"chrome", chromiumRegistryPaths[0]},
+		{"edge", chromiumRegistryPaths[1]},
+		{"brave", chromiumRegistryPaths[2]},
+		{"vivaldi", chromiumRegistryPaths[3]},
+		{"firefox", firefoxRegistryPath},
+	}
+	entries := make([]entry, 0, len(specs))
+	allOK := true
+	for _, s := range specs {
+		e := entry{Browser: s.name}
+		for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+			k, err := registry.OpenKey(root, s.key, registry.QUERY_VALUE)
+			if err != nil {
+				continue
+			}
+			val, _, err := k.GetStringValue("")
+			_ = k.Close()
+			if err != nil || val == "" {
+				continue
+			}
+			e.ManifestPath = val
+			if raw, rErr := os.ReadFile(val); rErr == nil {
+				var m struct {
+					Path string `json:"path"`
+				}
+				if json.Unmarshal(raw, &m) == nil && m.Path != "" {
+					e.HostPath = m.Path
+					if fi, sErr := os.Stat(m.Path); sErr == nil && !fi.IsDir() {
+						e.HostExists = true
+						e.Registered = true
+					}
+				}
+			}
+			break
+		}
+		if !e.Registered {
+			allOK = false
+		}
+		entries = append(entries, e)
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{
+			"hostName": HostName,
+			"ok":       allOK,
+			"browsers": entries,
+		})
+	}
+	fmt.Printf("NovaDrop native messaging host (%s): ok=%t\n", HostName, allOK)
+	for _, e := range entries {
+		fmt.Printf("  %-8s registered=%t manifest=%s host=%s\n", e.Browser+":", e.Registered, e.ManifestPath, e.HostPath)
+	}
+	return nil
+}

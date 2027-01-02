@@ -37,12 +37,16 @@ type lineRecord struct {
 
 func resolvePaths() (string, string) {
 	pathOnce.Do(func() {
-		dataDir, err := appdirs.DataDir()
-		if err != nil || strings.TrimSpace(dataDir) == "" {
-			dataDir = os.TempDir()
+		logsDir, err := appdirs.LogsDir()
+		if err != nil || strings.TrimSpace(logsDir) == "" {
+			logsDir = filepath.Join(os.TempDir(), "novadrop-logs")
 		}
-		cachedLogPath = filepath.Join(dataDir, "logs", "timeline.log")
-		cachedFlagPath = filepath.Join(dataDir, "trace.enabled")
+		cfgDir, cfgErr := appdirs.ConfigDir()
+		if cfgErr != nil || strings.TrimSpace(cfgDir) == "" {
+			cfgDir = os.TempDir()
+		}
+		cachedLogPath = filepath.Join(logsDir, "timeline.log")
+		cachedFlagPath = filepath.Join(cfgDir, "trace.enabled")
 	})
 	return cachedLogPath, cachedFlagPath
 }

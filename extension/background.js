@@ -42,6 +42,12 @@ function detectBrowserName() {
   if (brands.some((b) => b.includes("edge"))) return "edge";
   if (brands.some((b) => b.includes("opera"))) return "opera";
   if (brands.some((b) => b.includes("vivaldi"))) return "vivaldi";
+  if (
+    brands.some((b) => b.includes("chromium")) &&
+    !brands.some((b) => b.includes("google chrome"))
+  ) {
+    return "chromium";
+  }
 
   if (ua.includes("Edg/")) return "edge";
   if (ua.includes("OPR/") || ua.includes("Opera")) return "opera";

@@ -442,5 +442,18 @@
   "statusDiskSlowWaiting": "القرص بطيء، جارٍ الانتظار...",
   "bannerDaemonNotResponding": "خدمة NovaDrop لا تستجيب",
   "btnRestartDaemon": "إعادة تشغيل الخدمة",
-  "btnOpenDiagnostics": "فتح التشخيص"
+  "btnOpenDiagnostics": "فتح التشخيص",
+  "optStartAtLogin": "بدء تشغيل NovaDrop عند تسجيل الدخول",
+  "optUseCustomTitleBar": "استخدام شريط عنوان مخصص",
+  "optAssociateMagnetTorrent": "ربط روابط magnet: وملفات .torrent",
+  "optAssociateSuccess": "أصبح NovaDrop الآن المعالج الافتراضي لروابط magnet: وملفات .torrent.",
+  "optAssociateFailed": "تعذّر تحديث المعالجات الافتراضية (xdg-mime غير متاح أو فشل).",
+  "dialogTorrentAllowBodyLinux": "تتصل التورنتات مباشرة بأشخاص آخرين عبر الشبكة. تأكد من أن جدار الحماية يسمح باتصالات الند للند إذا توقفت التنزيلات. ستظهر هذه الرسالة مرة واحدة فقط.",
+  "linuxTrayMissingTitle": "شريط النظام غير متاح",
+  "linuxTrayMissingBody": "لم يتم العثور على مضيف لشريط النظام في هذه الجلسة. سيؤدي إغلاق النافذة إلى إنهاء NovaDrop بدلاً من إخفائه. على GNOME، ثبّت وفعّل إضافة AppIndicator و KStatusNotifierItem Support لتفعيل أيقونة الشريط.",
+  "linuxBrowserSandboxedNote": "متصفح معزول ({kind}): تقيد متصفحات Snap و Flatpak الوصول إلى برامج النظام وقد لا تصل إلى مضيف الرسائل الأصلي لـ NovaDrop.",
+  "linuxAppImageMenuTitle": "إضافة NovaDrop إلى قائمة التطبيقات؟",
+  "linuxAppImageMenuBody": "أنشئ مشغّل سطح مكتب ليظهر NovaDrop في قائمة التطبيقات ويتمكن من فتح روابط magnet: وملفات .torrent.",
+  "linuxAppImageMenuAdd": "إضافة إلى القائمة",
+  "linuxAppImageMenuAdded": "تمت إضافة NovaDrop إلى قائمة التطبيقات."
 }

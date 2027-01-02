@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/abirsiddiky/NovaDrop/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-blue.svg"></a>
-  <img alt="Platform: Windows" src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white">
+  <img alt="Platform: Windows & Linux" src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20x64-0078D6">
 </p>
 
 <p align="center">
@@ -57,6 +57,16 @@
 2. Run the installer, choose your setup language (**English** is selected by default, with **Bangla**, **Arabic**, **Hindi**, and **Urdu** available), and optionally enable browser integration, startup in tray, and `magnet:`/`.torrent` associations.
 3. Launch **NovaDrop** and pick your interface language on first start.
 
+### End Users (Linux x86_64)
+
+| Format | Artifact | Install Command |
+| :--- | :--- | :--- |
+| Debian / Ubuntu (`.deb`) | `novadrop_<version>_amd64.deb` | `sudo apt install ./novadrop_<version>_amd64.deb` |
+| Portable Archive (`.tar.gz`) | `novadrop-<version>-linux-amd64.tar.gz` | `tar -xzf novadrop-<version>-linux-amd64.tar.gz && cd novadrop-<version>-linux-amd64 && ./install.sh` |
+| AppImage | `NovaDrop-<version>-x86_64.AppImage` | `chmod +x NovaDrop-<version>-x86_64.AppImage && ./NovaDrop-<version>-x86_64.AppImage` |
+
+See [Linux Guide](docs/linux.md) for XDG paths, GNOME AppIndicator tray setup, Wayland notes, browser native messaging paths, and uninstall/purge instructions.
+
 ### Building from Source
 
 Prerequisites: **Go 1.23+**, **Flutter (stable)** with Windows desktop toolchain, **Node.js 20+** (for extension tests), and optionally **Inno Setup 6** (for the `.exe` installer).
@@ -81,6 +91,7 @@ cd ..
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — Process model, local API contract, and storage layout
+- [Linux Guide](docs/linux.md) — Linux packages (`.deb`, `.tar.gz`, AppImage), XDG paths, Wayland/X11, and GNOME tray setup
 - [Command Line](docs/command-line.md) — Subcommands, flags, exit codes, and legacy `/` switches
 - [Browser Integration](docs/browser-integration.md) — MV3 extension setup, native messaging, and give-back
 - [Languages & RTL](docs/languages.md) — Bundled locales, Bangla font, and translator checks

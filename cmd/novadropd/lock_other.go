@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package main
 
@@ -16,7 +16,7 @@ type instanceLock struct {
 }
 
 func acquireInstanceLock(lockPath string) (*instanceLock, error) {
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create lock dir: %w", err)
 	}
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
@@ -33,6 +33,7 @@ func acquireInstanceLock(lockPath string) (*instanceLock, error) {
 	}
 
 	_ = f.Truncate(0)
+	_, _ = f.Seek(0, 0)
 	_, _ = f.WriteString(fmt.Sprintf("%d\n", os.Getpid()))
 	return &instanceLock{file: f, path: lockPath}, nil
 }
@@ -43,8 +44,5 @@ func (l *instanceLock) Release() {
 	}
 	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
 	_ = l.file.Close()
-	if l.path != "" {
-		_ = os.Remove(l.path)
-	}
 	l.file = nil
 }

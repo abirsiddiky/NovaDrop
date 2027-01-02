@@ -38,16 +38,19 @@ type ToolInstallJob struct {
 }
 
 // ToolStatus reports availability, versions, resolved paths, and active install
-// job state for yt-dlp and ffmpeg.
+// job state for yt-dlp, ffmpeg, and (on Linux) deno.
 type ToolStatus struct {
 	YtDlp           ToolInfo       `json:"ytDlp"`
 	Ffmpeg          ToolInfo       `json:"ffmpeg"`
+	Deno            ToolInfo       `json:"deno,omitempty"`
 	Job             ToolInstallJob `json:"job"`
 	ToolsDir        string         `json:"toolsDir"`
 	YtDlpInstalled  bool           `json:"ytDlpInstalled"`
 	YtDlpPath       string         `json:"ytDlpPath"`
 	FfmpegInstalled bool           `json:"ffmpegInstalled"`
 	FfmpegPath      string         `json:"ffmpegPath"`
+	DenoInstalled   bool           `json:"denoInstalled,omitempty"`
+	DenoPath        string         `json:"denoPath,omitempty"`
 }
 
 // DefaultToolsDir returns DataDir()/tools (%APPDATA%\NovaDrop\tools, or
@@ -85,9 +88,11 @@ func LocateTools(toolsDirOverride string, customPaths ...map[string]string) Tool
 
 	ytName := "yt-dlp"
 	ffName := "ffmpeg"
+	denoName := "deno"
 	if runtime.GOOS == "windows" {
 		ytName += ".exe"
 		ffName += ".exe"
+		denoName += ".exe"
 	}
 
 	st := ToolStatus{
@@ -113,6 +118,15 @@ func LocateTools(toolsDirOverride string, customPaths ...map[string]string) Tool
 			Version:   cachedToolVersion("ffmpeg", p),
 		}
 	}
+	if p := findBinaryOrdered(toolsDir, denoName, overrides["deno"]); p != "" {
+		st.DenoInstalled = true
+		st.DenoPath = p
+		st.Deno = ToolInfo{
+			Installed: true,
+			Path:      p,
+			Version:   cachedToolVersion("deno", p),
+		}
+	}
 	return st
 }
 
@@ -126,7 +140,17 @@ func findBinaryOrdered(toolsDir, fileName, customPath string) string {
 		}
 	}
 
-	// 2. DataDir()\tools (or explicit override).
+	// On Linux, prefer system tools on PATH first, then DataDir()/tools, then exeDir.
+	if runtime.GOOS == "linux" {
+		if found, err := exec.LookPath(fileName); err == nil && found != "" {
+			if abs, err := filepath.Abs(found); err == nil {
+				return abs
+			}
+			return found
+		}
+	}
+
+	// DataDir()/tools (or explicit override).
 	local := filepath.Join(toolsDir, fileName)
 	if fi, err := os.Stat(local); err == nil && !fi.IsDir() {
 		if abs, err := filepath.Abs(local); err == nil {
@@ -135,7 +159,7 @@ func findBinaryOrdered(toolsDir, fileName, customPath string) string {
 		return local
 	}
 
-	// 3. Folder next to novadropd.exe.
+	// Folder next to novadropd.
 	if exeDir, err := appdirs.ExecutableDir(); err == nil && exeDir != "" {
 		for _, candidate := range []string{
 			filepath.Join(exeDir, "tools", fileName),
@@ -150,12 +174,14 @@ func findBinaryOrdered(toolsDir, fileName, customPath string) string {
 		}
 	}
 
-	// 4. PATH.
-	if found, err := exec.LookPath(fileName); err == nil && found != "" {
-		if abs, err := filepath.Abs(found); err == nil {
-			return abs
+	// On Windows/other, check PATH after local tools folder.
+	if runtime.GOOS != "linux" {
+		if found, err := exec.LookPath(fileName); err == nil && found != "" {
+			if abs, err := filepath.Abs(found); err == nil {
+				return abs
+			}
+			return found
 		}
-		return found
 	}
 	return ""
 }
@@ -212,8 +238,8 @@ func cachedToolVersion(tool, absPath string) string {
 // with an absolute path (never a shell).
 func ValidateToolBinary(ctx context.Context, tool, rawPath string) (string, string, error) {
 	tool = strings.ToLower(strings.TrimSpace(tool))
-	if tool != "yt-dlp" && tool != "ffmpeg" {
-		return "", "", fmt.Errorf("unsupported tool %q (expected yt-dlp or ffmpeg)", tool)
+	if tool != "yt-dlp" && tool != "ffmpeg" && tool != "deno" {
+		return "", "", fmt.Errorf("unsupported tool %q (expected yt-dlp, ffmpeg, or deno)", tool)
 	}
 	rawPath = strings.TrimSpace(rawPath)
 	if rawPath == "" {
@@ -271,6 +297,16 @@ func probeToolVersion(ctx context.Context, tool, absPath string) (string, error)
 			return "", fmt.Errorf("unexpected output: %s", firstLine)
 		}
 	}
+	if tool == "deno" {
+		// Example: "deno 2.3.1 (stable, release, x86_64-unknown-linux-gnu)"
+		fields := strings.Fields(firstLine)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "deno") {
+			return fields[1], nil
+		}
+		if !strings.Contains(strings.ToLower(firstLine), "deno") {
+			return "", fmt.Errorf("unexpected output: %s", firstLine)
+		}
+	}
 	return firstLine, nil
 }
 
@@ -301,6 +337,43 @@ func UpdateYtDlp(ctx context.Context, toolsDirOverride string, customPaths map[s
 	return output, updated, nil
 }
 
+// buildVideoChildEnv constructs the environment for yt-dlp child processes,
+// prepending tools directories (e.g. for Deno and ffmpeg) to PATH while
+// ensuring UTF-8 output.
+func buildVideoChildEnv(extraPathDirs ...string) []string {
+	env := os.Environ()
+	var dirs []string
+	seen := make(map[string]bool)
+	for _, d := range extraPathDirs {
+		d = strings.TrimSpace(d)
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		dirs = append(dirs, d)
+	}
+	if len(dirs) > 0 {
+		prefix := strings.Join(dirs, string(os.PathListSeparator))
+		replaced := false
+		for i, kv := range env {
+			if strings.HasPrefix(kv, "PATH=") || (runtime.GOOS == "windows" && strings.HasPrefix(strings.ToUpper(kv), "PATH=")) {
+				key, val, _ := strings.Cut(kv, "=")
+				if val != "" {
+					env[i] = key + "=" + prefix + string(os.PathListSeparator) + val
+				} else {
+					env[i] = key + "=" + prefix
+				}
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			env = append(env, "PATH="+prefix)
+		}
+	}
+	return append(env, "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
+}
+
 // RemoveTools deletes installed helper binaries and partial files from toolsDir.
 func RemoveTools(toolsDirOverride string) error {
 	toolsDir := strings.TrimSpace(toolsDirOverride)
@@ -310,16 +383,32 @@ func RemoveTools(toolsDirOverride string) error {
 	names := []string{
 		"yt-dlp",
 		"yt-dlp.exe",
+		"yt-dlp_linux",
+		"yt-dlp_linux_aarch64",
 		"yt-dlp.exe.part",
 		"yt-dlp.part",
 		"ffmpeg",
 		"ffmpeg.exe",
+		"ffmpeg.part",
 		"ffmpeg.exe.part",
 		"ffprobe",
 		"ffprobe.exe",
+		"ffprobe.part",
 		"ffprobe.exe.part",
+		"deno",
+		"deno.exe",
+		"deno.part",
+		"deno.exe.part",
 		"." + FfmpegWindowsZipAsset,
 		"." + FfmpegWindowsZipAsset + ".part",
+		"." + FfmpegLinuxAmd64Asset,
+		"." + FfmpegLinuxAmd64Asset + ".part",
+		"." + FfmpegLinuxArm64Asset,
+		"." + FfmpegLinuxArm64Asset + ".part",
+		"." + DenoLinuxAmd64Asset,
+		"." + DenoLinuxAmd64Asset + ".part",
+		"." + DenoLinuxArm64Asset,
+		"." + DenoLinuxArm64Asset + ".part",
 	}
 	for _, name := range names {
 		_ = os.Remove(filepath.Join(toolsDir, name))

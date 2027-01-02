@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title">
+  <title id="title">NovaDrop App Mark</title>
+  <defs>
+    <linearGradient id="novadrop-bg" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D5FD6"/>
+      <stop offset="100%" stop-color="#133E94"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="225" fill="url(#novadrop-bg)"/>
+  <g id="symbol">
+    <path fill="#FFFFFF" d="M220 318 C220 286 246 260 278 260 C310 260 336 286 336 318 V508 L454 626 V398 C454 366 480 340 512 340 C544 340 570 366 570 398 V626 L688 508 V318 C688 286 714 260 746 260 C778 260 804 286 804 318 V508 C804 532 796 552 780 568 L512 836 L244 568 C228 552 220 532 220 508 Z"/>
+    <path fill="#F59E0B" d="M512 126 C524 194 548 218 616 230 C548 242 524 266 512 334 C500 266 476 242 408 230 C476 218 500 194 512 126 Z"/>
+  </g>
+</svg>

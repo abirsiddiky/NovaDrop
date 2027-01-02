@@ -65,8 +65,10 @@ type extensionEntry struct {
 func normalizeBrowserName(raw string) string {
 	b := strings.ToLower(strings.TrimSpace(raw))
 	switch b {
-	case "chrome", "google-chrome", "chromium":
+	case "chrome", "google-chrome":
 		return "chrome"
+	case "chromium":
+		return "chromium"
 	case "edge", "msedge", "microsoft-edge":
 		return "edge"
 	case "brave", "brave-browser":

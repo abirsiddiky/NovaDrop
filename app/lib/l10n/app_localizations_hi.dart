@@ -1459,4 +1459,53 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get btnOpenDiagnostics => 'डायग्नोस्टिक्स खोलें';
+
+  @override
+  String get optStartAtLogin => 'लॉग इन करते समय NovaDrop शुरू करें';
+
+  @override
+  String get optUseCustomTitleBar => 'कस्टम टाइटल बार का उपयोग करें';
+
+  @override
+  String get optAssociateMagnetTorrent =>
+      'magnet: लिंक और .torrent फ़ाइलें संबद्ध करें';
+
+  @override
+  String get optAssociateSuccess =>
+      'NovaDrop अब magnet: लिंक और .torrent फ़ाइलों के लिए डिफ़ॉल्ट हैंडलर है।';
+
+  @override
+  String get optAssociateFailed =>
+      'डिफ़ॉल्ट हैंडलर अपडेट नहीं हो सके (xdg-mime अनुपलब्ध या विफल)।';
+
+  @override
+  String get dialogTorrentAllowBodyLinux =>
+      'टोरेंट नेटवर्क पर सीधे अन्य लोगों से जुड़ते हैं। यदि डाउनलोड रुक जाएं तो सुनिश्चित करें कि आपका फ़ायरवॉल पीयर-टू-पीयर कनेक्शन की अनुमति देता है। यह संदेश केवल एक बार दिखता है।';
+
+  @override
+  String get linuxTrayMissingTitle => 'सिस्टम ट्रे उपलब्ध नहीं है';
+
+  @override
+  String get linuxTrayMissingBody =>
+      'इस डेस्कटॉप सत्र में कोई सिस्टम ट्रे होस्ट नहीं मिला। विंडो बंद करने पर NovaDrop ट्रे में छिपने के बजाय बंद हो जाएगा। GNOME पर ट्रे आइकन सक्षम करने के लिए AppIndicator और KStatusNotifierItem Support एक्सटेंशन इंस्टॉल और सक्षम करें।';
+
+  @override
+  String linuxBrowserSandboxedNote(String kind) {
+    return 'सैंडबॉक्स ब्राउज़र ($kind): Snap और Flatpak ब्राउज़र होस्ट प्रोग्राम तक पहुंच सीमित करते हैं और NovaDrop के नेटिव मैसेजिंग होस्ट तक नहीं पहुंच पाते हैं।';
+  }
+
+  @override
+  String get linuxAppImageMenuTitle =>
+      'क्या एप्लिकेशन मेनू में NovaDrop जोड़ें?';
+
+  @override
+  String get linuxAppImageMenuBody =>
+      'एक डेस्कटॉप लॉन्चर बनाएं ताकि NovaDrop एप्लिकेशन मेनू में दिखे और magnet: लिंक व .torrent फ़ाइलें खोल सके।';
+
+  @override
+  String get linuxAppImageMenuAdd => 'मेनू में जोड़ें';
+
+  @override
+  String get linuxAppImageMenuAdded =>
+      'NovaDrop को आपके एप्लिकेशन मेनू में जोड़ दिया गया है।';
 }

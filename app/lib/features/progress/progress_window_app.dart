@@ -19,6 +19,8 @@ import '../../core/api_client.dart';
 import '../../core/events_service.dart';
 import '../../core/formatters.dart';
 import '../../core/models.dart';
+import '../../core/paths.dart';
+import '../../core/platform_linux.dart';
 import '../../core/progress_prefs.dart';
 import '../../core/theme.dart';
 import '../../core/timeline_trace.dart';
@@ -92,29 +94,12 @@ bool shouldAbortProgressWindowOnStartup(
   return false;
 }
 
-String _resolveDaemonDataDir(String exeDir, bool isPortable) {
-  if (isPortable) {
-    return '$exeDir${Platform.pathSeparator}data';
-  }
-  if (Platform.isWindows) {
-    final appData = Platform.environment['APPDATA'];
-    if (appData != null && appData.isNotEmpty) {
-      return '$appData\\NovaDrop';
-    }
-  }
-  final home = Platform.environment['HOME'] ?? exeDir;
-  return '$home/.config/NovaDrop';
-}
-
 /// Reads `daemon.json` and verifies `/api/v1/health` WITHOUT ever spawning
-/// `novadropd.exe`.
+/// `novadropd`.
 Future<ApiClient?> _readDaemonClientReadOnlyGlobal() async {
   try {
-    final exeDir = File(Platform.resolvedExecutable).parent.path;
-    final portableFlag = File('$exeDir${Platform.pathSeparator}portable.flag');
-    final isPortable = portableFlag.existsSync();
-    final dataDir = _resolveDaemonDataDir(exeDir, isPortable);
-    final infoFile = File('$dataDir${Platform.pathSeparator}daemon.json');
+    final paths = NovaDropPaths.resolve();
+    final infoFile = File(paths.daemonJsonPath);
     if (!infoFile.existsSync()) return null;
     final raw = await infoFile.readAsString();
     final map = jsonDecode(raw) as Map<String, dynamic>;
@@ -304,15 +289,16 @@ Future<void> runProgressWindowApp({
 
   final windowReady = Completer<void>();
 
-  if (!kIsWeb && Platform.isWindows) {
+  if (isDesktopWindowManaged) {
     unawaited(() async {
       try {
         await windowManager.ensureInitialized();
+        final wayland = isWaylandSession;
         final options = WindowOptions(
           size: kProgressWindowSize,
           minimumSize: kProgressWindowSize,
           maximumSize: kProgressWindowSize,
-          center: true,
+          center: !wayland,
           skipTaskbar: standbyMode,
           backgroundColor: Colors.transparent,
           title: initialItem != null
@@ -321,43 +307,54 @@ Future<void> runProgressWindowApp({
           titleBarStyle: TitleBarStyle.hidden,
         );
         await windowManager.waitUntilReadyToShow(options, () async {
-          await windowManager.setAsFrameless();
-          await windowManager.setHasShadow(false);
+          if (Platform.isWindows || !wayland) {
+            await windowManager.setAsFrameless();
+            await windowManager.setHasShadow(false);
+          }
           await windowManager.setResizable(false);
           await windowManager.setMaximizable(false);
           await windowManager.setBackgroundColor(Colors.transparent);
           if (standbyMode) {
-            await windowManager.setSkipTaskbar(true);
+            if (!wayland) {
+              await windowManager.setSkipTaskbar(true);
+            }
             await windowManager.hide();
             if (!windowReady.isCompleted) windowReady.complete();
             return;
           }
-          await windowManager.center();
-          if (cascadeSlot > 0) {
-            try {
-              final pos = await windowManager.getPosition();
-              final offset = cascadeSlot * kProgressCascadeStep;
-              await windowManager.setPosition(
-                Offset(pos.dx + offset, pos.dy + offset),
-              );
-            } catch (_) {}
+          if (!wayland) {
+            await windowManager.center();
+            if (cascadeSlot > 0) {
+              try {
+                final pos = await windowManager.getPosition();
+                final offset = cascadeSlot * kProgressCascadeStep;
+                await windowManager.setPosition(
+                  Offset(pos.dx + offset, pos.dy + offset),
+                );
+              } catch (_) {}
+            }
           }
           // Wait for Flutter's first frame to finish rasterizing so the
-          // frameless rounded card is drawn with zero blank-frame flicker.
+          // rounded card is drawn with zero blank-frame flicker.
           try {
             await WidgetsBinding.instance.endOfFrame;
           } catch (_) {}
-          // Bring to front once on first show, then return to normal z-order.
-          await windowManager.setAlwaysOnTop(true);
+          if (!wayland) {
+            await windowManager.setAlwaysOnTop(true);
+          }
           await windowManager.show();
-          await windowManager.focus();
+          if (!wayland) {
+            await windowManager.focus();
+          }
           TimelineTrace.log('progress_child', downloadId, 'window_shown');
           if (!windowReady.isCompleted) windowReady.complete();
-          Future<void>.delayed(const Duration(milliseconds: 600), () async {
-            try {
-              await windowManager.setAlwaysOnTop(false);
-            } catch (_) {}
-          });
+          if (!wayland) {
+            Future<void>.delayed(const Duration(milliseconds: 600), () async {
+              try {
+                await windowManager.setAlwaysOnTop(false);
+              } catch (_) {}
+            });
+          }
         });
       } catch (_) {
         if (!windowReady.isCompleted) windowReady.complete();
@@ -487,7 +484,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
       if (s.language.isNotEmpty) _langPref = s.language;
     }
 
-    if (!kIsWeb && Platform.isWindows) {
+    if (isDesktopWindowManaged) {
       windowManager.addListener(this);
       unawaited(windowManager.setPreventClose(true));
     }
@@ -520,7 +517,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     _focusReleaseTimer?.cancel();
     _standbyIdleTimer?.cancel();
     _standbyUnreachableTimer?.cancel();
-    if (!kIsWeb && Platform.isWindows) {
+    if (isDesktopWindowManaged) {
       windowManager.removeListener(this);
     }
     _eventSub?.cancel();
@@ -759,7 +756,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
       unawaited(_fetchDownloadSnapshot(api, _downloadId));
     }
 
-    if (!kIsWeb && Platform.isWindows) {
+    if (isDesktopWindowManaged) {
       unawaited(_revealStandbyWindow(_cascadeSlot, id));
     }
   }
@@ -767,23 +764,30 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
   Future<void> _revealStandbyWindow(int slot, String id) async {
     try {
       await widget.windowReady;
-      await windowManager.setSkipTaskbar(false);
-      await windowManager.center();
-      if (slot > 0) {
-        try {
-          final pos = await windowManager.getPosition();
-          final offset = slot * kProgressCascadeStep;
-          await windowManager.setPosition(
-            Offset(pos.dx + offset, pos.dy + offset),
-          );
-        } catch (_) {}
+      final wayland = isWaylandSession;
+      if (!wayland) {
+        await windowManager.setSkipTaskbar(false);
+        await windowManager.center();
+        if (slot > 0) {
+          try {
+            final pos = await windowManager.getPosition();
+            final offset = slot * kProgressCascadeStep;
+            await windowManager.setPosition(
+              Offset(pos.dx + offset, pos.dy + offset),
+            );
+          } catch (_) {}
+        }
       }
       try {
         await WidgetsBinding.instance.endOfFrame;
       } catch (_) {}
-      await windowManager.setAlwaysOnTop(true);
+      if (!wayland) {
+        await windowManager.setAlwaysOnTop(true);
+      }
       await windowManager.show();
-      await windowManager.focus();
+      if (!wayland) {
+        await windowManager.focus();
+      }
       TimelineTrace.log('progress_child', id, 'window_shown', <String, Object?>{
         'standby': true,
       });
@@ -792,12 +796,14 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
           'source': 'standby_payload',
         });
       }
-      _focusReleaseTimer?.cancel();
-      _focusReleaseTimer = Timer(const Duration(milliseconds: 600), () async {
-        try {
-          await windowManager.setAlwaysOnTop(false);
-        } catch (_) {}
-      });
+      if (!wayland) {
+        _focusReleaseTimer?.cancel();
+        _focusReleaseTimer = Timer(const Duration(milliseconds: 600), () async {
+          try {
+            await windowManager.setAlwaysOnTop(false);
+          } catch (_) {}
+        });
+      }
     } catch (_) {}
   }
 
@@ -932,26 +938,31 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
     final title = formatProgressWindowTitle(item);
     if (title == _lastTitle) return;
     _lastTitle = title;
-    if (!kIsWeb && Platform.isWindows) {
+    if (isDesktopWindowManaged) {
       unawaited(windowManager.setTitle(title));
     }
   }
 
   Future<void> _bringToFrontOnce() async {
-    if (kIsWeb || !Platform.isWindows) return;
+    if (!isDesktopWindowManaged) return;
     try {
-      if (await windowManager.isMinimized()) {
+      final wayland = isWaylandSession;
+      if (!wayland && await windowManager.isMinimized()) {
         await windowManager.restore();
       }
-      await windowManager.setAlwaysOnTop(true);
+      if (!wayland) {
+        await windowManager.setAlwaysOnTop(true);
+      }
       await windowManager.show();
-      await windowManager.focus();
-      _focusReleaseTimer?.cancel();
-      _focusReleaseTimer = Timer(const Duration(milliseconds: 600), () async {
-        try {
-          await windowManager.setAlwaysOnTop(false);
-        } catch (_) {}
-      });
+      if (!wayland) {
+        await windowManager.focus();
+        _focusReleaseTimer?.cancel();
+        _focusReleaseTimer = Timer(const Duration(milliseconds: 600), () async {
+          try {
+            await windowManager.setAlwaysOnTop(false);
+          } catch (_) {}
+        });
+      }
     } catch (_) {}
   }
 
@@ -981,7 +992,7 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         }
       } catch (_) {}
     }
-    if (!kIsWeb && Platform.isWindows) {
+    if (isDesktopWindowManaged) {
       try {
         await windowManager.setPreventClose(false);
         await windowManager.destroy();
@@ -1050,6 +1061,8 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
       unawaited(
         Process.start('cmd', <String>['/c', 'start', '', path], runInShell: false),
       );
+    } else if (Platform.isLinux) {
+      unawaited(openLinuxPath(path));
     }
   }
 
@@ -1063,6 +1076,8 @@ class _ProgressWindowAppState extends State<ProgressWindowApp>
         final dir = file.parent.path;
         unawaited(Process.start('explorer.exe', <String>[dir]));
       }
+    } else if (Platform.isLinux) {
+      unawaited(showLinuxFileInFolder(path));
     }
   }
 

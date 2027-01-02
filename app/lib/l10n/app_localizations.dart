@@ -81,8 +81,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -90,9 +89,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -2641,6 +2638,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open diagnostics'**
   String get btnOpenDiagnostics;
+
+  /// No description provided for @optStartAtLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Start NovaDrop when I log in'**
+  String get optStartAtLogin;
+
+  /// No description provided for @optUseCustomTitleBar.
+  ///
+  /// In en, this message translates to:
+  /// **'Use custom title bar'**
+  String get optUseCustomTitleBar;
+
+  /// No description provided for @optAssociateMagnetTorrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Associate magnet: links and .torrent files'**
+  String get optAssociateMagnetTorrent;
+
+  /// No description provided for @optAssociateSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'NovaDrop is now the default handler for magnet: links and .torrent files.'**
+  String get optAssociateSuccess;
+
+  /// No description provided for @optAssociateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update default handlers (xdg-mime unavailable or failed).'**
+  String get optAssociateFailed;
+
+  /// No description provided for @dialogTorrentAllowBodyLinux.
+  ///
+  /// In en, this message translates to:
+  /// **'Torrents connect directly to other people over the network. Make sure your firewall permits peer-to-peer connections if downloads stay stalled. You only see this once.'**
+  String get dialogTorrentAllowBodyLinux;
+
+  /// No description provided for @linuxTrayMissingTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'System tray not available'**
+  String get linuxTrayMissingTitle;
+
+  /// No description provided for @linuxTrayMissingBody.
+  ///
+  /// In en, this message translates to:
+  /// **'No system tray host was detected in this desktop session. Closing the window will exit NovaDrop instead of hiding to the tray. On GNOME, install and enable the AppIndicator and KStatusNotifierItem Support extension to enable the tray icon.'**
+  String get linuxTrayMissingBody;
+
+  /// No description provided for @linuxBrowserSandboxedNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Sandboxed browser ({kind}): Snap and Flatpak browsers restrict access to host binaries and may not reach NovaDrop\'s native messaging host.'**
+  String linuxBrowserSandboxedNote(String kind);
+
+  /// No description provided for @linuxAppImageMenuTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add NovaDrop to the application menu?'**
+  String get linuxAppImageMenuTitle;
+
+  /// No description provided for @linuxAppImageMenuBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Create a desktop launcher so NovaDrop appears in your application menu and can open magnet: links and .torrent files.'**
+  String get linuxAppImageMenuBody;
+
+  /// No description provided for @linuxAppImageMenuAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to menu'**
+  String get linuxAppImageMenuAdd;
+
+  /// No description provided for @linuxAppImageMenuAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'NovaDrop was added to your application menu.'**
+  String get linuxAppImageMenuAdded;
 }
 
 class _AppLocalizationsDelegate

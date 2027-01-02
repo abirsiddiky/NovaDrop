@@ -23,6 +23,8 @@ const repoRoot = path.resolve(__dirname, "../..");
 const svgDir = path.join(repoRoot, "docs/brand/svg");
 
 const APP_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+const LINUX_ICON_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
+const LINUX_APP_ID = "io.github.abirsiddiky.NovaDrop";
 const TRAY_ICO_SIZES = [16, 24, 32];
 const EXT_ICON_SIZES = [16, 32, 48, 128];
 const PREVIEW_SIZES = [16, 24, 32, 48, 64, 128, 256];
@@ -465,6 +467,28 @@ async function main() {
     path.join(repoRoot, "docs/brand/preview.png"),
     contactRendered.png,
     `${contactRendered.width}x${contactRendered.height} PNG (contact sheet)`,
+  );
+
+  // H) Linux hicolor icon theme set (16..512 PNG + scalable SVG)
+  for (const sz of LINUX_ICON_SIZES) {
+    const iconPng = renderSquare(sz <= 32 ? markSmall : markFull, sz).png;
+    validatePngSize(iconPng, sz, sz, `linux-hicolor-${sz}.png`);
+    writeAndRecord(
+      path.join(
+        repoRoot,
+        `packaging/linux/icons/hicolor/${sz}x${sz}/apps/${LINUX_APP_ID}.png`,
+      ),
+      iconPng,
+      `${sz}x${sz} PNG (hicolor)`,
+    );
+  }
+  writeAndRecord(
+    path.join(
+      repoRoot,
+      `packaging/linux/icons/hicolor/scalable/apps/${LINUX_APP_ID}.svg`,
+    ),
+    markFull,
+    "scalable SVG (hicolor)",
   );
 
   // Print clean summary table

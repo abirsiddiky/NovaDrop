@@ -40,6 +40,12 @@ func startInstallWatchdogWithLogger(ctx context.Context, logger *log.Logger, shu
 	if strings.TrimSpace(os.Getenv("NOVADROP_DEV")) == "1" {
 		return
 	}
+	if strings.TrimSpace(os.Getenv("NOVADROP_APPIMAGE")) == "1" {
+		if logger != nil {
+			logger.Printf("install watchdog disabled in AppImage mode")
+		}
+		return
+	}
 	exeDir, err := appdirs.ExecutableDir()
 	if err != nil || strings.TrimSpace(exeDir) == "" {
 		return

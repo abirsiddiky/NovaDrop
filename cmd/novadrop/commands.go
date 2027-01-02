@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"novadrop/internal/appdirs"
 	"novadrop/internal/engine"
 	"novadrop/internal/manager"
 	"novadrop/internal/store"
@@ -41,6 +44,8 @@ func buildRootCmd() *cobra.Command {
 		newRmCmd(&dataDir),
 		newQueueCmd(&dataDir),
 		newSettingsCmd(&dataDir),
+		newPathsCmd(&dataDir),
+		newPurgeDataCmd(&dataDir),
 	)
 	return root
 }
@@ -565,6 +570,145 @@ func parseSettingValue(key, raw string) (any, error) {
 	default:
 		return nil, errors.New("unknown setting key: " + key)
 	}
+}
+
+func newPathsCmd(dataDir *string) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "paths",
+		Short: "Print resolved NovaDrop configuration, data, log, runtime, and download paths",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			paths, err := appdirs.ResolvePaths()
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(*dataDir) != "" {
+				d := filepath.Clean(*dataDir)
+				paths.ConfigDir = d
+				paths.DataDir = d
+				paths.LogsDir = filepath.Join(d, "logs")
+				paths.RuntimeDir = d
+				paths.DaemonJSONPath = filepath.Join(d, "daemon.json")
+				paths.LockPath = filepath.Join(d, "novadropd.lock")
+			}
+			if asJSON {
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(paths)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Portable:       %t\n", paths.Portable)
+			fmt.Fprintf(out, "Config:         %s\n", paths.ConfigDir)
+			fmt.Fprintf(out, "Data:           %s\n", paths.DataDir)
+			fmt.Fprintf(out, "Logs:           %s\n", paths.LogsDir)
+			fmt.Fprintf(out, "Runtime:        %s\n", paths.RuntimeDir)
+			fmt.Fprintf(out, "Downloads:      %s\n", paths.DownloadsRoot)
+			fmt.Fprintf(out, "Daemon JSON:    %s\n", paths.DaemonJSONPath)
+			fmt.Fprintf(out, "Lock File:      %s\n", paths.LockPath)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output paths as JSON")
+	return cmd
+}
+
+func newPurgeDataCmd(dataDir *string) *cobra.Command {
+	var assumeYes bool
+	cmd := &cobra.Command{
+		Use:   "purge-data",
+		Short: "Remove this user's NovaDrop config, data, logs, runtime, autostart, and browser manifests (never touches downloads)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			paths, err := appdirs.ResolvePaths()
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(*dataDir) != "" {
+				d := filepath.Clean(*dataDir)
+				paths.ConfigDir = d
+				paths.DataDir = d
+				paths.LogsDir = filepath.Join(d, "logs")
+				paths.RuntimeDir = d
+				paths.DaemonJSONPath = filepath.Join(d, "daemon.json")
+				paths.LockPath = filepath.Join(d, "novadropd.lock")
+			}
+
+			stateDir := filepath.Dir(paths.LogsDir)
+			if filepath.Base(stateDir) != "NovaDrop" {
+				stateDir = paths.LogsDir
+			}
+
+			rawTargets := []string{
+				paths.ConfigDir,
+				paths.DataDir,
+				stateDir,
+				paths.RuntimeDir,
+			}
+			rawTargets = append(rawTargets, platformPurgeTargets()...)
+
+			home, _ := os.UserHomeDir()
+			cleanHome := filepath.Clean(home)
+			cleanDL := filepath.Clean(paths.DownloadsRoot)
+
+			seen := make(map[string]bool)
+			targets := make([]string, 0, len(rawTargets))
+			for _, t := range rawTargets {
+				t = strings.TrimSpace(t)
+				if t == "" {
+					continue
+				}
+				c := filepath.Clean(t)
+				// Safety guard: never touch root, home directory, or downloads root.
+				if c == "/" || c == "." || c == cleanHome || c == cleanDL ||
+					strings.HasPrefix(cleanDL, c+string(filepath.Separator)) {
+					continue
+				}
+				if seen[c] {
+					continue
+				}
+				seen[c] = true
+				targets = append(targets, c)
+			}
+
+			out := cmd.OutOrStdout()
+			fmt.Fprintln(out, "NovaDrop will permanently remove the following per-user paths:")
+			for _, t := range targets {
+				fmt.Fprintf(out, "  - %s\n", t)
+			}
+			fmt.Fprintf(out, "Downloads folder (%s) will NOT be touched.\n", paths.DownloadsRoot)
+
+			if !assumeYes {
+				fmt.Fprint(out, "Continue? [y/N]: ")
+				reader := bufio.NewReader(cmd.InOrStdin())
+				line, _ := reader.ReadString('\n')
+				ans := strings.ToLower(strings.TrimSpace(line))
+				if ans != "y" && ans != "yes" {
+					fmt.Fprintln(out, "Aborted.")
+					return nil
+				}
+			}
+
+			// Ask any running daemon to shut down cleanly before removing files.
+			if c, connErr := tryConnect(paths.DaemonJSONPath); connErr == nil {
+				_, _ = c.doJSON(http.MethodPost, "/api/v1/shutdown", nil, nil)
+			}
+
+			var errs []string
+			for _, t := range targets {
+				if err := os.RemoveAll(t); err != nil && !os.IsNotExist(err) {
+					errs = append(errs, fmt.Sprintf("%s: %v", t, err))
+				}
+			}
+			if len(errs) > 0 {
+				return fmt.Errorf("purge-data completed with errors: %s", strings.Join(errs, "; "))
+			}
+			fmt.Fprintln(out, "NovaDrop user data removed.")
+			return nil
+		},
+	}
+	cmd.Flags().BoolVarP(&assumeYes, "yes", "y", false, "skip confirmation prompt")
+	return cmd
 }
 
 func formatProgress(downloaded, total int64) string {
